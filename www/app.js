@@ -72,7 +72,7 @@ function renderChat(){
     <div class="banner" id="banner"></div>
     <footer class="composer"><div class="comp-wrap">
       <div class="slash-pop" id="slash-pop"></div>
-      <textarea id="input" rows="1" placeholder="Message Hermes…  / for commands" autocomplete="off" enterkeyhint="send"></textarea>
+      <textarea id="input" rows="1" placeholder="Message Hermes…" autocomplete="off" enterkeyhint="send"></textarea>
       <button class="btn primary send" id="btn-send">Send</button>
     </div></footer>
     <div class="scrim" id="scrim"></div>
@@ -109,6 +109,7 @@ function renderChat(){
   refs.input.addEventListener('input', () => { autosize(); renderSlash(); });
   refs.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (state.working) stopTurn(); else send(); } });
   updateHeader(); updateSendBtn(); setWs(state.wsState);
+  autosize();
 }
 function openDrawer(){ refs.drawer.classList.add('open'); refs.scrim.classList.add('show'); }
 function closeDrawer(){ refs.drawer.classList.remove('open'); refs.scrim.classList.remove('show'); }
@@ -282,6 +283,7 @@ function renderApprovalCard(req){
     b.textContent = labels[c] || c;
     b.onclick = () => {
       if (req.answered) return;
+      if (req.canonical) { answerCanonicalApproval(req, c, card, btns); return; }
       req.answered = true;
       btns.innerHTML = `<span class="pc-ans">${c === 'deny' ? 'Denied' : 'Approved'} (${esc(c)})</span>`;
       card.classList.add('answered');
@@ -308,6 +310,7 @@ function renderClarifyCard(req){
     if (!done) return;
     finished = true; req.answered = true;
     card.querySelectorAll('button, input').forEach(el => { el.disabled = true; });
+    if (req.canonical) { answerCanonicalClarify(req, qs[0] && qs[0].qid, answers[qs[0] && qs[0].qid], card); return; }
     card.classList.add('answered');
     sendResult(req.id, { answers });
     clearPending(req.id);
@@ -343,10 +346,41 @@ function renderClarifyCard(req){
   scrollBottom(true);
 }
 
+function renderCanonicalPrompt(pr){
+  if (!pr || !pr.prompt_id) return;
+  const kind = pr.kind === 'clarify' ? 'clarify' : 'approval';
+  if (kind === 'approval') {
+    const req = { id: pr.prompt_id, method: 'approval', params: pr, canonical: true };
+    addPending(req);
+    renderApprovalCard(req);
+    return;
+  }
+  const req = { id: pr.prompt_id, method: 'clarify', params: { questions: [{ qid: pr.prompt_id, question: pr.question || '', choices: pr.choices || null, multi_select: !!pr.multi_select }] }, canonical: true };
+  addPending(req);
+  renderClarifyCard(req);
+}
+async function answerCanonicalApproval(req, choice, card, btns){
+  req.answered = true;
+  btns.innerHTML = `<span class="pc-ans">${choice === 'deny' ? 'Denied' : 'Approved'} (${esc(choice)})</span>`;
+  card.classList.add('answered');
+  clearPending(req.id);
+  try {
+    await rpc('approval.respond', { session_id: state.active.id, execution_generation: (req.params && req.params.execution_generation) || state.execGen || 0, prompt_id: req.id, choice });
+  } catch (e) { addMsg('error', 'Approval failed: ' + e.message); }
+}
+async function answerCanonicalClarify(req, qid, answer, card){
+  req.answered = true;
+  card.classList.add('answered');
+  clearPending(req.id);
+  try {
+    await rpc('clarify.respond', { session_id: state.active.id, execution_generation: (req.params && req.params.execution_generation) || state.execGen || 0, prompt_id: req.id, answer: String(answer) });
+  } catch (e) { addMsg('error', 'Clarify failed: ' + e.message); }
+}
+
 function handleServerRequest(f){
   const method = f.method, params = f.params || {};
-  if (method === 'approval') { addPending({ id: f.id, method, params }); renderApprovalCard({ id: f.id, method, params }); return; }
-  if (method === 'clarify') { addPending({ id: f.id, method, params }); renderClarifyCard({ id: f.id, method, params }); return; }
+  if (method === 'approval') { const req = { id: f.id, method, params }; addPending(req); renderApprovalCard(req); return; }
+  if (method === 'clarify') { const req = { id: f.id, method, params }; addPending(req); renderClarifyCard(req); return; }
   try { state.ws.send(JSON.stringify({ jsonrpc:'2.0', id: f.id, error: { code:-32601, message:'unsupported by hermesui: ' + method } })); } catch (e) {}
 }
 function sendResult(id, result){
@@ -412,6 +446,7 @@ function onFrame(raw){
 }
 
 function handleEvent(type, p){
+  if (p && p.execution_generation != null) state.execGen = p.execution_generation;
   switch (type) {
     case 'gateway.ready':
       if (!state.ready) { state.ready = true; state.reconnectDelay = 1000; setWs('open'); onReady(); }
@@ -484,14 +519,15 @@ async function onReady(){
   await loadSessions();
   let target = state.active && state.active.id;
   if (!target) target = localStorage.getItem('hermesui.last');
-  if (target && state.sessions.some(s => s.id === target)) await openSession(target, true);
-  else if (state.sessions.length && !target) await openSession(state.sessions[0].id, true);
+  const sidOf = s => s.session_id || s.id;
+  if (target && state.sessions.some(s => sidOf(s) === target)) await openSession(target, true);
+  else if (state.sessions.length && !target) await openSession(sidOf(state.sessions[0]), true);
   else await newSession();
 }
 
 async function loadSessions(){
   try {
-    const res = await rpc('session.list', { limit: 50 });
+    const res = await rpc('session.list', { scope: 'stored', limit: 50 });
     state.sessions = (res && res.sessions) || [];
     renderSessions();
   } catch (e) { /* ignore */ }
@@ -500,9 +536,10 @@ function renderSessions(){
   if (!refs.sessList) return;
   if (!state.sessions.length) { refs.sessList.innerHTML = `<div class="sub" style="padding:8px 10px">No sessions yet.</div>`; return; }
   refs.sessList.innerHTML = state.sessions.map(s => {
-    const sel = state.active && state.active.id === s.id ? ' sel' : '';
+    const sid = s.session_id || s.id || '';
+    const sel = state.active && state.active.id === sid ? ' sel' : '';
     const title = s.title || 'Untitled';
-    return `<div class="sess${sel}" data-id="${esc(s.id)}"><div class="st">${esc(title)}</div><div class="sp">${esc(s.preview || '')}</div></div>`;
+    return `<div class="sess${sel}" data-id="${esc(sid)}"><div class="st">${esc(title)}</div><div class="sp">${esc(s.preview || '')}</div></div>`;
   }).join('');
   refs.sessList.querySelectorAll('.sess').forEach(el => el.onclick = () => { closeDrawer(); openSession(el.dataset.id); });
 }
@@ -511,7 +548,9 @@ async function newSession(){
   if (!state.ready) return;
   try {
     const r = await rpc('session.create', {});
-    state.active = { id: r.session_id, title: 'New chat' };
+    state.active = { id: r.session_id, title: (r.info && r.info.title) || 'New chat' };
+    state.execGen = r.execution_generation || 0;
+    if (r.info && r.info.model) state.model = r.info.model;
     localStorage.setItem('hermesui.last', state.active.id);
     resetView(); updateHeader(); updateSendBtn();
     await loadSessions();
@@ -528,7 +567,7 @@ function resetView(){
 async function openSession(id, silent){
   if (!state.ready) return;
   try {
-    const snap = await rpc('session.resume', { session_id: id, omit_messages: false, inline_images: false });
+    const snap = await rpc('session.resume', { session_id: id });
     const info = snap.info || {};
     state.active = { id: snap.session_id || id, stored_id: snap.stored_session_id || id, title: info.title || info.name || 'Hermes' };
     localStorage.setItem('hermesui.last', state.active.id);
@@ -542,6 +581,7 @@ async function openSession(id, silent){
       if (typeof text !== 'string') { try { text = JSON.stringify(text); } catch (e) { text = ''; } }
       if (text && text.trim()) addMsg(role, text);
     }
+    state.execGen = snap.execution_generation || 0;
     if (snap.running) {
       state.working = true;
       state.turnStarted = snap.turn_started_at ? snap.turn_started_at * 1000 : Date.now();
@@ -553,11 +593,7 @@ async function openSession(id, silent){
     if (snap.open_requests) {
       for (const r of snap.open_requests) handleServerRequest({ id: r.id, method: r.method, params: r.params || {} });
     }
-    if (snap.pending_approval && !state.pending.length) {
-      const pa = snap.pending_approval;
-      const rid = pa.request_id || pa.prompt_id || ('pa' + Date.now());
-      handleServerRequest({ id: rid, method: 'approval', params: pa });
-    }
+    for (const pr of (snap.prompts || [])) renderCanonicalPrompt(pr);
     renderSessions();
     scrollBottom(true);
   } catch (e) { addMsg('error', 'Could not open session: ' + e.message); }
@@ -590,7 +626,7 @@ function startTurnLocal(){
 }
 async function promptSubmit(text, alreadyStarted){
   if (!alreadyStarted) startTurnLocal();
-  try { await rpc('prompt.submit', { session_id: state.active.id, text }); }
+  try { const res = await rpc('prompt.submit', { session_id: state.active.id, text }); if (res && res.execution_generation != null) state.execGen = res.execution_generation; }
   catch (e) {
     state.working = false; state.turnStarted = 0;
     finishWorkBlock(false); updateSendBtn();
@@ -599,7 +635,7 @@ async function promptSubmit(text, alreadyStarted){
 }
 async function stopTurn(){
   if (!state.active) return;
-  try { await rpc('session.interrupt', { session_id: state.active.id }); }
+  try { await rpc('session.interrupt', { session_id: state.active.id, execution_generation: state.execGen || 0 }); }
   catch (e) { addMsg('error', 'Stop failed: ' + e.message); }
 }
 
@@ -629,3 +665,5 @@ function startTicker(){
 }
 
 boot();
+
+if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, openSession };
