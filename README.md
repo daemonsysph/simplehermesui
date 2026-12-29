@@ -20,10 +20,11 @@ Built after the official admin dashboard proved bloated and laggy on events. Thi
 
 ```
 browser (PWA) ──▶ simplehermesui (Rust, std only) ──▶ Hermes gateway 127.0.0.1:9119
-                    ├─ /            static files from www/
+                    ├─ /            static files from www/   (Host: hermesui.lan, 127.0.0.1, localhost)
                     ├─ /api/*       raw HTTP proxy (cookie auth passes through)
                     ├─ /auth/*      login/logout proxy
-                    └─ /api/ws      WebSocket upgrade passthrough (streaming, no buffering)
+                    ├─ /api/ws      WebSocket upgrade passthrough (streaming, no buffering)
+                    └─ Host: other  forwarded to 127.0.0.1:8300 (wake dashboard, untouched)
 ```
 
 - **Backend:** `src/main.rs`, Rust standard library only (no crates). Thread-per-connection, byte-for-byte streaming proxy, embedded file server for `www/`.
@@ -45,7 +46,12 @@ browser (PWA) ──▶ simplehermesui (Rust, std only) ──▶ Hermes gateway
 
 or as a service: `deploy/hermes-ui.service` (edit paths if not `/root/simplehermesui`), `systemctl enable --now hermes-ui`.
 
-Open `http://<host>:9130/` and sign in with the gateway's basic-auth username/password.
+Open **http://hermesui.lan/** (port 80, no `:9130` needed) and sign in with the gateway's basic-auth username/password.
+`http://hermesui.lan:9130/` works too.
+
+Port 80 dispatch: `hermesui.lan` reaches this server; every other `Host` header on port 80 is forwarded to the
+wake dashboard on `127.0.0.1:8300`, so the raw-IP dashboard keeps working. That is done by the existing
+`dashboard-port80.service` iptables REDIRECT (80 → 9130) plus host-based routing inside the binary.
 
 ## Tests
 

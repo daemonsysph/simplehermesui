@@ -3,7 +3,7 @@ Description=simplehermesui - thin Hermes chat PWA + gateway reverse proxy
 After=network.target
 
 [Service]
-ExecStart=/root/simplehermesui/hermes-ui 0.0.0.0:9130 127.0.0.1:9119 /root/simplehermesui/www
+ExecStart=/root/simplehermesui/hermes-ui 0.0.0.0:9130 127.0.0.1:9119 /root/simplehermesui/www 127.0.0.1:8300 hermesui.lan,127.0.0.1,localhost
 Restart=always
 RestartSec=2
 LimitNOFILE=4096

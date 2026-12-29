@@ -7,14 +7,18 @@ use std::thread;
 fn main() {
     let bind = std::env::args().nth(1).unwrap_or_else(|| "0.0.0.0:80".into());
     let upstream = std::env::args().nth(2).unwrap_or_else(|| "127.0.0.1:9119".into());
-    let www = std::env::args().nth(3).unwrap_or_else(|| "/root/hermes-ui/www".into());
+    let www = std::env::args().nth(3).unwrap_or_else(|| "/root/simplehermesui/www".into());
+    let wake = std::env::args().nth(4).unwrap_or_else(|| "127.0.0.1:8300".into());
+    let hosts = std::env::args().nth(5).unwrap_or_else(|| "hermesui.lan,127.0.0.1,localhost".into());
     let listener = TcpListener::bind(&bind).expect("bind failed");
-    eprintln!("hermes-ui listening on {} -> {}, www {}", bind, upstream, www);
+    eprintln!("simplehermesui listening on {} -> gateway {}, wake {}, www {}, hosts {}", bind, upstream, wake, www, hosts);
     for conn in listener.incoming() {
         let upstream = upstream.clone();
         let www = www.clone();
+        let wake = wake.clone();
+        let hosts = hosts.clone();
         match conn {
-            Ok(stream) => { thread::spawn(move || { let _ = handle(stream, upstream, www); }); }
+            Ok(stream) => { thread::spawn(move || { let _ = handle(stream, upstream, www, wake, hosts); }); }
             Err(e) => eprintln!("accept: {}", e),
         }
     }
@@ -25,7 +29,7 @@ fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-fn handle(mut client: TcpStream, upstream: String, www: String) -> std::io::Result<()> {
+fn handle(mut client: TcpStream, upstream: String, www: String, wake: String, hosts: String) -> std::io::Result<()> {
     let _ = client.set_nodelay(true);
     let mut buf: Vec<u8> = Vec::with_capacity(8192);
     let mut tmp = [0u8; 4096];
@@ -45,8 +49,37 @@ fn handle(mut client: TcpStream, upstream: String, www: String) -> std::io::Resu
     let target = parts.next().unwrap_or("/").to_string();
     let path = target.split(|c| c == '?' || c == '#').next().unwrap_or("/").to_string();
     let extra = buf[head_end..].to_vec();
+    let host = header_value(&head, "host");
+    if !is_hermes_host(&host, &hosts) {
+        // Any other Host (e.g. the raw LAN IP or a wake-dashboard alias) keeps the
+        // pre-existing port-80 destination: the wake dashboard on its own port.
+        return proxy(client, wake, &head, &extra);
+    }
     if is_proxy(&path) { proxy(client, upstream, &head, &extra) }
     else { serve_static(&mut client, &method, &path, &www) }
+}
+
+fn header_value(head: &str, name: &str) -> String {
+    for line in head.split("\r\n").skip(1) {
+        if let Some((n, v)) = line.split_once(':') {
+            if n.trim().eq_ignore_ascii_case(name) { return v.trim().to_string(); }
+        }
+    }
+    String::new()
+}
+
+fn host_only(host_header: &str) -> String {
+    let h = host_header.trim();
+    if let Some(rest) = h.strip_prefix('[') {
+        if let Some(end) = rest.find(']') { return rest[..end].to_ascii_lowercase(); }
+    }
+    h.split(':').next().unwrap_or("").to_ascii_lowercase()
+}
+
+fn is_hermes_host(host_header: &str, hosts: &str) -> bool {
+    let h = host_only(host_header);
+    if h.is_empty() { return false; }
+    hosts.split(',').any(|x| x.trim().eq_ignore_ascii_case(&h))
 }
 
 fn is_proxy(path: &str) -> bool {
@@ -260,5 +293,25 @@ mod tests {
         t.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(resp.starts_with("HTTP/1.1 400 Bad Request"));
+    }
+
+    #[test]
+    fn header_and_host_parsing() {
+        let head = "GET / HTTP/1.1\r\nHost: HermesUI.LAN:80\r\nUser-Agent: x\r\n\r\n";
+        assert_eq!(header_value(head, "host"), "HermesUI.LAN:80");
+        assert_eq!(header_value(head, "missing"), "");
+        assert_eq!(host_only("HermesUI.LAN:80"), "hermesui.lan");
+        assert_eq!(host_only("[::1]:80"), "::1");
+        assert_eq!(host_only("plain.host"), "plain.host");
+    }
+
+    #[test]
+    fn dispatches_hermes_vs_other_hosts() {
+        let hosts = "hermesui.lan,127.0.0.1,localhost";
+        assert!(is_hermes_host("hermesui.lan", hosts));
+        assert!(is_hermes_host("hermesui.lan:80", hosts));
+        assert!(is_hermes_host("localhost:9130", hosts));
+        assert!(!is_hermes_host("192.168.0.230", hosts));
+        assert!(!is_hermes_host("", hosts));
     }
 }
