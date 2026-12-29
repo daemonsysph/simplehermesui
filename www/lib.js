@@ -172,3 +172,67 @@ export function capBlock(text, max = 20000){
   if (s.length <= max) return s;
   return s.slice(0, max) + '\n… ' + (s.length - max) + ' more characters';
 }
+
+/* ---------- clarify / approval prompts ---------- */
+
+const APPROVAL_LABELS = { once:'Approve once', session:'Approve for session', always:'Always allow', deny:'Deny' };
+export function approvalChoiceLabel(c){
+  return APPROVAL_LABELS[c] || String(c ?? '');
+}
+
+// Normalizes both wire shapes: the legacy server request (kind command/access/network,
+// path/host/label/risk) and the canonical prompt payload (kind always "approval").
+export function approvalCardModel(p){
+  const x = p || {};
+  const kind = x.kind === 'access' || x.kind === 'network' ? x.kind : 'command';
+  const title = kind === 'access' ? 'Folder access' : kind === 'network' ? 'Network access' : 'Approve command?';
+  const main = x.command || (kind === 'access' ? x.path : kind === 'network' ? x.host : '') || x.path || x.host || x.label || x.description || '';
+  const extra = [];
+  if (x.description && x.description !== main) extra.push(x.description);
+  if (x.label && x.label !== main && x.label !== x.host) extra.push(x.label);
+  if (x.risk) extra.push(x.risk);
+  if (kind === 'access' && x.access && x.access !== 'read') extra.push('Access: ' + String(x.access).replace('_', ' '));
+  const choices = (Array.isArray(x.choices) && x.choices.length ? x.choices : ['once', 'deny']).map(String);
+  return { title, kind, main: String(main), desc: extra.join(' · '), risk: x.risk ? String(x.risk) : '', choices };
+}
+
+// One question list for both shapes: legacy {questions:[{qid,...}]} and canonical
+// {prompt_id, question, choices, multi_select} (one prompt per question).
+export function clarifyQuestions(p){
+  const x = p || {};
+  const norm = (q, fallbackId) => ({
+    qid: q.qid != null ? String(q.qid) : String(fallbackId || 'q0'),
+    question: q.question != null ? String(q.question) : '',
+    choices: Array.isArray(q.choices) ? q.choices.map(String) : [],
+    multi_select: !!q.multi_select,
+  });
+  if (Array.isArray(x.questions) && x.questions.length) return x.questions.map((q, i) => norm(q, 'q' + i));
+  if (x.prompt_id || x.question != null) return [norm(x, x.prompt_id)];
+  return [];
+}
+
+// Multi-select answers must arrive tool-side as a JSON array string
+// (approval/clarify_gateway._parse_multi_select_response decodes it); single answers stay raw.
+export function encodeClarifyAnswer(multiSelect, value){
+  if (!multiSelect) return Array.isArray(value) ? value.join(', ') : String(value ?? '');
+  const arr = Array.isArray(value) ? value.map(String) : (String(value ?? '').trim() ? [String(value)] : []);
+  return JSON.stringify(arr);
+}
+
+// A live approval.request / clarify.request event payload -> pending request object.
+export function promptEventReq(type, payload){
+  const p = payload || {};
+  if (!p.prompt_id) return null;
+  if (type === 'approval.request') return { id: String(p.prompt_id), method: 'approval', params: p, canonical: true };
+  if (type === 'clarify.request') return { id: String(p.prompt_id), method: 'clarify', params: p, canonical: true };
+  return null;
+}
+
+// Prompt id a settled/cancelled/cancelled-old-wire event resolves, or '' when irrelevant.
+export function promptSettledId(type, payload){
+  const p = payload || {};
+  if (type === 'approval.settled' || type === 'clarify.settled') return p.prompt_id ? String(p.prompt_id) : '';
+  if (type === 'request.cancel') return p.id ? String(p.id) : '';
+  if (type === 'approval.cancelled' || type === 'approval.received') return String(p.request_id || p.prompt_id || p.id || '');
+  return '';
+}

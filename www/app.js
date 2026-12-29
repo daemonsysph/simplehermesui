@@ -1,4 +1,4 @@
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock } from './lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId } from './lib.js';
 const app = document.getElementById('app');
 let refs = {};
 
@@ -120,7 +120,7 @@ function renderChat(){
   document.getElementById('btn-new2').onclick = () => { closeDrawer(); newSession(); };
   document.getElementById('btn-logout').onclick = async () => { try { await fetch('/auth/logout', { method:'POST', credentials:'include' }); } catch(e){} location.reload(); };
   refs.btnSend.onclick = () => { if (state.working) stopTurn(); else send(); };
-  refs.banner.onclick = () => scrollBottom(true);
+  refs.banner.onclick = () => { const el = refs.col && refs.col.querySelector('.prompt-card:not(.answered):not(.settled)'); if (el && el.scrollIntoView) el.scrollIntoView({ block:'center', behavior:'smooth' }); else scrollBottom(true); };
   refs.input.addEventListener('input', () => { autosize(); renderSlash(); saveDraft(refs.input.value); });
   refs.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (state.working) stopTurn(); else send(); } });
   updateHeader(); updateSendBtn(); setWs(state.wsState);
@@ -316,31 +316,48 @@ function updateBanner(){
   refs.banner.textContent = n ? `Waiting on you — ${n} pending ${n > 1 ? 'requests' : 'request'} ▾` : '';
   refs.banner.classList.toggle('show', n > 0);
 }
+function pendingCard(id){
+  if (!refs.col) return null;
+  const escId = (window.CSS && CSS.escape) ? CSS.escape(String(id)) : String(id);
+  return refs.col.querySelector(`.prompt-card[data-prompt-id="${escId}"]`);
+}
 function addPending(req){
-  state.pending.push(req); updateBanner();
+  if (!req || !req.id || state.pending.some(r => r.id === req.id)) return false;
+  state.pending.push(req); updateBanner(); return true;
 }
 function clearPending(id){
   state.pending = state.pending.filter(r => r.id !== id); updateBanner();
 }
+// A prompt can settle elsewhere (timeout, another client, /stop) or be cancelled:
+// remove it from pending and freeze its card instead of leaving dead buttons.
+function settlePrompt(id, label){
+  id = String(id || '');
+  if (!id) return;
+  const req = state.pending.find(r => r.id === id);
+  if (req) req.answered = true;
+  clearPending(id);
+  const card = pendingCard(id);
+  if (!card || card.classList.contains('settled')) return;
+  card.classList.add('answered', 'settled');
+  card.querySelectorAll('button, input, textarea').forEach(el => { el.disabled = true; });
+  card.querySelectorAll('.pc-btns').forEach(b => { b.innerHTML = `<span class="pc-ans">${esc(label || 'Resolved elsewhere')}</span>`; });
+}
+function showPromptCard(req){
+  if (!req || !req.id) return;
+  if (pendingCard(req.id)) return;
+  if (!addPending(req)) return;
+  if (req.method === 'approval') renderApprovalCard(req);
+  else renderClarifyCard(req);
+}
 
-function renderApprovalCard(req){
-  const p = req.params || {};
-  const card = document.createElement('div');
-  card.className = 'prompt-card';
-  const title = p.kind === 'access' ? 'Folder access' : p.kind === 'network' ? 'Network access' : 'Approve command?';
-  const main = p.command || p.path || p.host || p.description || '';
-  const choices = (p.choices && p.choices.length) ? p.choices : ['once', 'deny'];
-  const labels = { once:'Approve once', session:'Approve for session', always:'Always allow', deny:'Deny' };
-  card.innerHTML = `<div class="pc-title">⚠ ${esc(title)}</div>` +
-    (main ? `<pre class="pc-cmd">${esc(main)}</pre>` : '') +
-    (p.description && p.command ? `<div class="pc-desc">${esc(p.description)}</div>` : '') +
-    (p.risk ? `<div class="pc-desc">${esc(p.risk)}</div>` : '') +
-    `<div class="pc-btns"></div>`;
-  const btns = card.querySelector('.pc-btns');
-  choices.forEach(c => {
+function paintApprovalButtons(req, btns, card){
+  const m = approvalCardModel(req.params || {});
+  btns.innerHTML = '';
+  m.choices.forEach(c => {
     const b = document.createElement('button');
+    b.type = 'button';
     b.className = 'btn ' + (c === 'deny' ? 'danger' : 'primary');
-    b.textContent = labels[c] || c;
+    b.textContent = approvalChoiceLabel(c);
     b.onclick = () => {
       if (req.answered) return;
       if (req.canonical) { answerCanonicalApproval(req, c, card, btns); return; }
@@ -352,54 +369,101 @@ function renderApprovalCard(req){
     };
     btns.appendChild(b);
   });
+}
+function renderApprovalCard(req){
+  const m = approvalCardModel(req.params || {});
+  const card = document.createElement('div');
+  card.className = 'prompt-card';
+  card.dataset.promptId = req.id;
+  card.innerHTML = `<div class="pc-title">⚠ ${esc(m.title)}</div>` +
+    (m.main ? `<pre class="pc-cmd">${esc(m.main)}</pre>` : '') +
+    (m.desc ? `<div class="pc-desc">${esc(m.desc)}</div>` : '') +
+    `<div class="pc-btns"></div><div class="pc-err" role="alert"></div>`;
+  paintApprovalButtons(req, card.querySelector('.pc-btns'), card);
   refs.col.appendChild(card);
   scrollBottom(true);
 }
 
 function renderClarifyCard(req){
-  const p = req.params || {};
-  const qs = p.questions || [];
+  const qs = clarifyQuestions(req.params || {});
   const answers = {};
   const card = document.createElement('div');
   card.className = 'prompt-card';
-  card.innerHTML = `<div class="pc-title">Hermes asks</div>`;
+  card.dataset.promptId = req.id;
+  card.innerHTML = `<div class="pc-title">Hermes asks</div><div class="pc-err" role="alert"></div>`;
   let finished = false;
+  function restore(){
+    finished = false; req.answered = false;
+    card.classList.remove('answered');
+    card.querySelectorAll('button, input').forEach(el => { el.disabled = false; });
+  }
   function maybeSend(){
     if (finished) return;
-    const done = qs.every(q => Object.prototype.hasOwnProperty.call(answers, q.qid) && answers[q.qid] !== '');
+    const done = qs.every(q => {
+      const v = answers[q.qid];
+      return Array.isArray(v) ? v.length > 0 : (typeof v === 'string' && v.trim() !== '');
+    });
     if (!done) return;
     finished = true; req.answered = true;
     card.querySelectorAll('button, input').forEach(el => { el.disabled = true; });
-    if (req.canonical) { answerCanonicalClarify(req, qs[0] && qs[0].qid, answers[qs[0] && qs[0].qid], card); return; }
+    const encoded = {};
+    qs.forEach(q => { encoded[q.qid] = encodeClarifyAnswer(q.multi_select, answers[q.qid]); });
+    if (req.canonical) {
+      const first = qs[0];
+      answerCanonicalClarify(req, first && first.qid, encoded[first && first.qid], card, restore);
+      return;
+    }
     card.classList.add('answered');
-    sendResult(req.id, { answers });
+    sendResult(req.id, { answers: encoded });
     clearPending(req.id);
   }
   qs.forEach(q => {
     const block = document.createElement('div'); block.className = 'cq';
     block.innerHTML = `<div class="cq-q">${esc(q.question || '')}</div>`;
     const btns = document.createElement('div'); btns.className = 'pc-btns';
-    if (q.choices && q.choices.length) {
+    const isMulti = q.multi_select && q.choices.length > 0;
+    if (q.choices.length) {
       q.choices.forEach(ch => {
-        const b = document.createElement('button'); b.className = 'btn'; b.textContent = ch;
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = ch;
         b.onclick = () => {
-          if (q.multi_select) {
+          if (finished) return;
+          if (isMulti) {
+            // Multi-select: toggle, then an explicit send — clicking one choice must not submit.
             b.classList.toggle('sel');
-            const picked = Array.from(btns.querySelectorAll('.btn.sel')).map(x => x.textContent);
-            answers[q.qid] = picked.join(', ');
-          } else {
-            Array.from(btns.querySelectorAll('.btn')).forEach(x => x.classList.remove('sel'));
-            b.classList.add('sel');
-            answers[q.qid] = ch;
+            answers[q.qid] = Array.from(btns.querySelectorAll('.btn.sel')).map(x => x.textContent);
+            const send = block.querySelector('.pc-send');
+            if (send) send.disabled = answers[q.qid].length === 0;
+            return;
           }
+          Array.from(btns.querySelectorAll('.btn')).forEach(x => x.classList.remove('sel'));
+          b.classList.add('sel');
+          answers[q.qid] = ch;
           maybeSend();
         };
         btns.appendChild(b);
       });
+      if (isMulti) {
+        const send = document.createElement('button');
+        send.type = 'button'; send.className = 'btn primary pc-send'; send.textContent = 'Send selections'; send.disabled = true;
+        send.onclick = () => { if (Array.isArray(answers[q.qid]) && answers[q.qid].length) maybeSend(); };
+        btns.appendChild(send);
+      }
     }
     const inp = document.createElement('input'); inp.className = 'cq-other'; inp.placeholder = 'Other…';
-    inp.onchange = () => { if (inp.value.trim()) { answers[q.qid] = inp.value.trim(); maybeSend(); } };
+    inp.oninput = () => {
+      const v = inp.value.trim();
+      if (v) answers[q.qid] = v;
+      else if (typeof answers[q.qid] === 'string') delete answers[q.qid];
+    };
+    inp.onchange = () => { if (inp.value.trim()) maybeSend(); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (inp.value.trim()) maybeSend(); } };
     block.append(btns, inp);
+    if (!q.choices.length) {
+      const send = document.createElement('button');
+      send.type = 'button'; send.className = 'btn primary pc-send'; send.textContent = 'Send';
+      send.onclick = () => { if (inp.value.trim()) maybeSend(); };
+      block.appendChild(send);
+    }
     card.appendChild(block);
   });
   refs.col.appendChild(card);
@@ -408,39 +472,47 @@ function renderClarifyCard(req){
 
 function renderCanonicalPrompt(pr){
   if (!pr || !pr.prompt_id) return;
-  const kind = pr.kind === 'clarify' ? 'clarify' : 'approval';
-  if (kind === 'approval') {
-    const req = { id: pr.prompt_id, method: 'approval', params: pr, canonical: true };
-    addPending(req);
-    renderApprovalCard(req);
-    return;
-  }
-  const req = { id: pr.prompt_id, method: 'clarify', params: { questions: [{ qid: pr.prompt_id, question: pr.question || '', choices: pr.choices || null, multi_select: !!pr.multi_select }] }, canonical: true };
-  addPending(req);
-  renderClarifyCard(req);
+  const method = pr.kind === 'clarify' ? 'clarify' : 'approval';
+  showPromptCard({ id: String(pr.prompt_id), method, params: pr, canonical: true });
 }
 async function answerCanonicalApproval(req, choice, card, btns){
   req.answered = true;
-  btns.innerHTML = `<span class="pc-ans">${choice === 'deny' ? 'Denied' : 'Approved'} (${esc(choice)})</span>`;
-  card.classList.add('answered');
-  clearPending(req.id);
+  const errEl = card.querySelector('.pc-err'); if (errEl) errEl.textContent = '';
+  btns.innerHTML = `<span class="pc-ans">Sending ${esc(approvalChoiceLabel(choice))}…</span>`;
   try {
-    await rpc('approval.respond', { session_id: state.active.id, execution_generation: (req.params && req.params.execution_generation) || state.execGen || 0, prompt_id: req.id, choice });
-  } catch (e) { addMsg('error', 'Approval failed: ' + e.message); }
+    const res = await rpc('approval.respond', { session_id: state.active.id, execution_generation: (req.params && req.params.execution_generation) || state.execGen || 0, prompt_id: req.id, choice });
+    const already = !!(res && res.status === 'already_resolved');
+    btns.innerHTML = `<span class="pc-ans">${already ? 'Already resolved elsewhere' : (choice === 'deny' ? 'Denied' : 'Approved') + ' (' + esc(choice) + ')'}</span>`;
+    card.classList.add('answered');
+    clearPending(req.id);
+  } catch (e) {
+    req.answered = false;
+    card.classList.remove('answered');
+    paintApprovalButtons(req, btns, card);
+    if (errEl) errEl.textContent = 'Approval failed: ' + e.message;
+  }
 }
-async function answerCanonicalClarify(req, qid, answer, card){
+async function answerCanonicalClarify(req, qid, answer, card, restore){
   req.answered = true;
-  card.classList.add('answered');
-  clearPending(req.id);
+  const errEl = card.querySelector('.pc-err'); if (errEl) errEl.textContent = '';
   try {
-    await rpc('clarify.respond', { session_id: state.active.id, execution_generation: (req.params && req.params.execution_generation) || state.execGen || 0, prompt_id: req.id, answer: String(answer) });
-  } catch (e) { addMsg('error', 'Clarify failed: ' + e.message); }
+    const res = await rpc('clarify.respond', { session_id: state.active.id, execution_generation: (req.params && req.params.execution_generation) || state.execGen || 0, prompt_id: req.id, answer: String(answer ?? '') });
+    const already = !!(res && res.status === 'already_resolved');
+    card.classList.add('answered');
+    let st = card.querySelector('.pc-status');
+    if (!st) { st = document.createElement('div'); st.className = 'pc-ans pc-status'; card.appendChild(st); }
+    st.textContent = already ? 'Already resolved elsewhere' : 'Answered';
+    clearPending(req.id);
+  } catch (e) {
+    if (restore) restore(); else req.answered = false;
+    if (errEl) errEl.textContent = 'Clarify failed: ' + e.message;
+  }
 }
 
 function handleServerRequest(f){
   const method = f.method, params = f.params || {};
-  if (method === 'approval') { const req = { id: f.id, method, params }; addPending(req); renderApprovalCard(req); return; }
-  if (method === 'clarify') { const req = { id: f.id, method, params }; addPending(req); renderClarifyCard(req); return; }
+  if (method === 'approval') { showPromptCard({ id: f.id, method, params }); return; }
+  if (method === 'clarify') { showPromptCard({ id: f.id, method, params }); return; }
   try { state.ws.send(JSON.stringify({ jsonrpc:'2.0', id: f.id, error: { code:-32601, message:'unsupported by hermesui: ' + method } })); } catch (e) {}
 }
 function sendResult(id, result){
@@ -502,10 +574,10 @@ function onFrame(raw){
     return;
   }
   if (f.id != null && f.method && f.method !== 'event') { handleServerRequest(f); return; }
-  if (f.method === 'event' && f.params) { handleEvent(f.params.type, f.params.payload || {}); return; }
+  if (f.method === 'event' && f.params) { handleEvent(f.params.type, f.params.payload || {}, f.params.session_id); return; }
 }
 
-function handleEvent(type, p){
+function handleEvent(type, p, sid){
   if (p && p.execution_generation != null) state.execGen = p.execution_generation;
   switch (type) {
     case 'gateway.ready':
@@ -560,10 +632,20 @@ function handleEvent(type, p){
       if (u.model || p.model) { state.model = u.model || p.model; updateHeader(); }
       break;
     }
+    case 'approval.request':
+    case 'clarify.request': {
+      const req = promptEventReq(type, p);
+      const forActive = !sid || !state.active || sid === state.active.id || sid === state.active.stored_id;
+      if (req && forActive) showPromptCard(req);
+      break;
+    }
+    case 'approval.settled':
+    case 'clarify.settled':
+    case 'request.cancel':
     case 'approval.cancelled':
     case 'approval.received': {
-      const rid = p.request_id || p.prompt_id || p.id;
-      if (rid) clearPending(rid);
+      const rid = promptSettledId(type, p);
+      if (rid) settlePrompt(rid, type === 'request.cancel' ? (p.reason || 'Cancelled') : 'Resolved elsewhere');
       break;
     }
     case 'sessions.changed':

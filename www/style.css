@@ -103,6 +103,11 @@ input:focus,textarea:focus{ border-color:var(--accent); }
 .pc-btns .btn{ min-height:44px; }
 .pc-btns .btn.sel{ border-color:var(--accent); background:color-mix(in srgb, var(--accent) 18%, var(--surface)); }
 .pc-ans{ color:var(--muted); font-size:13px; }
+.prompt-card.settled{ opacity:.6; border-left-color:var(--muted); }
+.pc-err{ color:var(--danger); font-size:12.5px; margin-top:6px; }
+.pc-err:empty{ display:none; }
+.pc-send{ margin-top:8px; }
+.pc-status{ margin-top:6px; }
 .cq{ margin:6px 0 10px; }
 .cq-q{ font-size:14px; margin-bottom:6px; }
 .cq-other{ margin-top:8px; }

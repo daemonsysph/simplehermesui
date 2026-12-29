@@ -30,5 +30,8 @@ check "WS upgrade passes through to gateway (403 bogus ticket)" 403 "$ws_code"
 check "GET /app.js serves expandable tool panel" 1 "$(code "$BASE/app.js" >/dev/null; grep -c 'class="tool-panel"' /tmp/smoke_body)"
 check "GET /lib.js serves prettyJson tool helpers" 2 "$(code "$BASE/lib.js" >/dev/null; grep -cE 'export function (prettyJson|toolIdOf)' /tmp/smoke_body)"
 check "GET /style.css serves tool panel styles" 2 "$(code "$BASE/style.css" >/dev/null; grep -cF '.tool-panel' /tmp/smoke_body)"
+check "GET /app.js handles clarify+approval request events" 1 "$(code "$BASE/app.js" >/dev/null; grep -cF 'approval.request' /tmp/smoke_body)"
+check "GET /lib.js serves prompt helper exports" 2 "$(code "$BASE/lib.js" >/dev/null; grep -cE 'export function (promptEventReq|encodeClarifyAnswer)' /tmp/smoke_body)"
+check "GET /style.css serves settled prompt styles" 1 "$(code "$BASE/style.css" >/dev/null; grep -cF '.prompt-card.settled' /tmp/smoke_body)"
 echo "--- $pass passed, $fail failed"
 exit $([ "$fail" -eq 0 ] && echo 0 || echo 1)

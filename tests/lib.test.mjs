@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock } from '../www/lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId } from '../www/lib.js';
 
 test('esc escapes html metacharacters', () => {
   assert.equal(esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
@@ -120,4 +120,49 @@ test('toolArgsText and toolResultText feed the expandable panel', () => {
 test('capBlock truncates huge output and says how much was cut', () => {
   assert.equal(capBlock('abc', 10), 'abc');
   assert.equal(capBlock('abcdef', 3), 'abc\n… 3 more characters');
+});
+test('approvalCardModel handles canonical command, legacy access and network cards', () => {
+  const c = approvalCardModel({ kind: 'approval', prompt_id: 'p1', command: 'rm -rf build', description: 'Cleans build dir', choices: ['once', 'session', 'deny'] });
+  assert.equal(c.title, 'Approve command?');
+  assert.equal(c.main, 'rm -rf build');
+  assert.match(c.desc, /Cleans build dir/);
+  assert.deepEqual(c.choices, ['once', 'session', 'deny']);
+  const a = approvalCardModel({ kind: 'access', path: '/srv/app', access: 'read_write', risk: 'Writes files' });
+  assert.equal(a.title, 'Folder access'); assert.equal(a.main, '/srv/app');
+  assert.match(a.desc, /Writes files/); assert.match(a.desc, /read write/);
+  const n = approvalCardModel({ kind: 'network', host: 'api.example.com', label: 'API', risk: 'Sends data' });
+  assert.equal(n.title, 'Network access'); assert.equal(n.main, 'api.example.com');
+  assert.match(n.desc, /Sends data/);
+  assert.deepEqual(approvalCardModel({}).choices, ['once', 'deny']);
+  assert.equal(approvalChoiceLabel('always'), 'Always allow');
+  assert.equal(approvalChoiceLabel('custom'), 'custom');
+});
+test('clarifyQuestions normalizes canonical prompt and legacy questions array', () => {
+  const canon = clarifyQuestions({ kind: 'clarify', prompt_id: 'p9', question: 'Pick one', choices: ['a', 'b'], multi_select: false });
+  assert.deepEqual(canon, [{ qid: 'p9', question: 'Pick one', choices: ['a', 'b'], multi_select: false }]);
+  const legacy = clarifyQuestions({ questions: [{ qid: 'q0', question: 'Q?', choices: null }, { qid: 'q1', question: 'M?', choices: ['x', 'y'], multi_select: true }] });
+  assert.equal(legacy.length, 2);
+  assert.deepEqual(legacy[0].choices, []);
+  assert.equal(legacy[1].multi_select, true);
+  assert.deepEqual(clarifyQuestions({}), []);
+});
+test('encodeClarifyAnswer sends multi-select as a JSON array string, single as raw', () => {
+  assert.equal(encodeClarifyAnswer(true, ['ham', 'basil']), '["ham","basil"]');
+  assert.equal(encodeClarifyAnswer(true, 'solo'), '["solo"]');
+  assert.equal(encodeClarifyAnswer(false, 'red'), 'red');
+  assert.equal(encodeClarifyAnswer(false, ''), '');
+});
+test('promptEventReq maps canonical request events and rejects other shapes', () => {
+  assert.equal(promptEventReq('approval.request', { prompt_id: 'p1', command: 'ls', choices: ['once', 'deny'] }).method, 'approval');
+  assert.equal(promptEventReq('clarify.request', { prompt_id: 'p2', question: 'Q?' }).method, 'clarify');
+  assert.equal(promptEventReq('approval.request', {}), null);
+  assert.equal(promptEventReq('message.delta', { prompt_id: 'p1' }), null);
+});
+test('promptSettledId resolves ids for settled, cancel, and old-wire events', () => {
+  assert.equal(promptSettledId('approval.settled', { prompt_id: 'p1' }), 'p1');
+  assert.equal(promptSettledId('clarify.settled', { prompt_id: 'p2' }), 'p2');
+  assert.equal(promptSettledId('request.cancel', { id: 'srq-3' }), 'srq-3');
+  assert.equal(promptSettledId('approval.cancelled', { request_id: 'r1' }), 'r1');
+  assert.equal(promptSettledId('approval.received', { prompt_id: 'p4' }), 'p4');
+  assert.equal(promptSettledId('message.delta', { prompt_id: 'p1' }), '');
 });
