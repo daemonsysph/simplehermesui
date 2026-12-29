@@ -1,4 +1,4 @@
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView } from './lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText } from './lib.js';
 const app = document.getElementById('app');
 let refs = {};
 
@@ -9,14 +9,8 @@ const state = {
   model: '', tokens: null, seq: 0, rpcs: new Map(),
   curMsg: null, workEl: null, reconnectDelay: 1000,
   failedPrompt: null, emptyEl: null,
+  slashItems: [], slashActive: -1,
 };
-
-const CMDS = [
-  ['/new', 'Start a new chat'],
-  ['/stop', 'Stop the running turn'],
-  ['/sessions', 'Reload session list'],
-  ['/help', 'Show commands'],
-];
 
 
 /* ---------- login ---------- */
@@ -87,8 +81,8 @@ function renderChat(){
     <section class="transcript" id="transcript"><div class="col" id="col"></div></section>
     <div class="banner" id="banner"></div>
     <footer class="composer"><div class="comp-wrap">
-      <div class="slash-pop" id="slash-pop"></div>
-      <textarea id="input" rows="1" placeholder="Message Hermes…" autocomplete="off" enterkeyhint="send"></textarea>
+      <div class="slash-pop" id="slash-pop" role="listbox" aria-label="Slash commands"></div>
+      <textarea id="input" rows="1" placeholder="Message Hermes…" autocomplete="off" enterkeyhint="send" aria-autocomplete="list" aria-controls="slash-pop" aria-expanded="false"></textarea>
       <button class="btn primary send" id="btn-send">Send</button>
     </div></footer>
     <div class="scrim" id="scrim"></div>
@@ -126,8 +120,19 @@ function renderChat(){
   const connRetry = document.getElementById('conn-retry');
   if (connRetry) connRetry.onclick = () => { if (state.ready) return; state.reconnectDelay = 1000; connect(); };
   refs.banner.onclick = () => { const el = refs.col && refs.col.querySelector('.prompt-card:not(.answered):not(.settled)'); if (el && el.scrollIntoView) el.scrollIntoView({ block:'center', behavior:'smooth' }); else scrollBottom(true); };
+  state.slashItems = []; state.slashActive = -1;
   refs.input.addEventListener('input', () => { autosize(); renderSlash(); saveDraft(refs.input.value); });
-  refs.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (state.working) stopTurn(); else send(); } });
+  refs.input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (refs.slashPop && refs.slashPop.classList.contains('show')) {
+      const k = slashKey(e.key, refs.input.value, state.slashItems, state.slashActive);
+      if (k.action === 'close') { e.preventDefault(); hideSlash(); return; }
+      if (k.action === 'move') { e.preventDefault(); state.slashActive = k.index; paintSlashActive(); return; }
+      if (k.action === 'accept') { e.preventDefault(); acceptSlash(k.index); return; }
+      // 'send' and 'none' fall through to the normal Enter handling below
+    }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (state.working) stopTurn(); else send(); }
+  });
   updateHeader(); setWs(state.wsState);
   removeEmpty();
   if (!state.msgs.length) renderEmptyState();
@@ -171,17 +176,64 @@ function renderEmptyState(){
 function openDrawer(){ refs.drawer.classList.add('open'); refs.scrim.classList.add('show'); }
 function closeDrawer(){ refs.drawer.classList.remove('open'); refs.scrim.classList.remove('show'); }
 function autosize(){ const t = refs.input; if (!t) return; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; }
-function renderSlash(){
-  const t = refs.input.value;
-  if (!t.startsWith('/') || /\s/.test(t)) { refs.slashPop.classList.remove('show'); return; }
-  const items = CMDS.filter(c => c[0].startsWith(t.toLowerCase()));
-  if (!items.length) { refs.slashPop.classList.remove('show'); return; }
-  refs.slashPop.innerHTML = items.map(c => `<div class="slash-row" data-cmd="${esc(c[0])}"><b>${esc(c[0])}</b><span>${esc(c[1])}</span></div>`).join('');
-  refs.slashPop.classList.add('show');
-  refs.slashPop.querySelectorAll('.slash-row').forEach(r => r.onclick = () => {
-    refs.input.value = r.dataset.cmd + ' ';
+function hideSlash(){
+  state.slashItems = []; state.slashActive = -1;
+  if (refs.slashPop) {
     refs.slashPop.classList.remove('show');
-    refs.input.focus(); autosize();
+    refs.slashPop.innerHTML = '';
+  }
+  if (refs.input) {
+    refs.input.setAttribute('aria-expanded', 'false');
+    refs.input.removeAttribute('aria-activedescendant');
+  }
+}
+function paintSlashActive(){
+  if (!refs.slashPop) return;
+  refs.slashPop.querySelectorAll('.slash-row').forEach((r, i) => {
+    const on = i === state.slashActive;
+    r.classList.toggle('active', on);
+    r.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  if (!refs.input) return;
+  if (state.slashActive >= 0) refs.input.setAttribute('aria-activedescendant', 'slash-opt-' + state.slashActive);
+  else refs.input.removeAttribute('aria-activedescendant');
+}
+// Complete the palette's idx-th command into the composer. Known commands take
+// no arguments, so no trailing space: Enter can run it right away.
+function acceptSlash(idx){
+  const item = state.slashItems[idx];
+  if (!item || !refs.input) return;
+  refs.input.value = item.cmd;
+  saveDraft(item.cmd);
+  autosize();
+  hideSlash();
+  refs.input.focus();
+}
+function renderSlash(){
+  if (!refs.input || !refs.slashPop) return;
+  const t = refs.input.value;
+  if (!slashQuery(t)) { hideSlash(); return; }
+  const items = slashMatches(t, SLASH_CMDS);
+  if (!items.length) {
+    state.slashItems = []; state.slashActive = -1;
+    refs.slashPop.innerHTML = `<div class="slash-hint" role="status">No matching command — press Enter to send <b>${esc(slashQuery(t))}</b> to Hermes, or type /help.</div>`;
+    refs.slashPop.classList.add('show');
+    refs.input.setAttribute('aria-expanded', 'true');
+    refs.input.removeAttribute('aria-activedescendant');
+    return;
+  }
+  state.slashItems = items;
+  if (state.slashActive >= items.length) state.slashActive = -1;
+  refs.slashPop.innerHTML = items.map((c, i) => {
+    const on = i === state.slashActive;
+    return `<div class="slash-row${on ? ' active' : ''}" id="slash-opt-${i}" role="option" aria-selected="${on ? 'true' : 'false'}" data-idx="${i}"><b>${esc(c.cmd)}</b><span>${esc(c.desc)}</span></div>`;
+  }).join('');
+  refs.slashPop.classList.add('show');
+  refs.input.setAttribute('aria-expanded', 'true');
+  paintSlashActive();
+  refs.slashPop.querySelectorAll('.slash-row').forEach(r => {
+    r.onmousedown = (e) => e.preventDefault(); // keep focus in the textarea
+    r.onclick = () => acceptSlash(Number(r.dataset.idx));
   });
 }
 function scrollBottom(force){
@@ -801,13 +853,13 @@ async function send(){
   }
   const ta = refs.input; const text = ta.value.trim();
   if (!text || state.working) return;
-  ta.value = ''; autosize(); clearDraft(); refs.slashPop.classList.remove('show');
+  ta.value = ''; autosize(); clearDraft(); hideSlash();
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].toLowerCase();
     if (cmd === '/new') { await newSession(); return; }
     if (cmd === '/stop') { await stopTurn(); return; }
     if (cmd === '/sessions') { await loadSessions(); addMsg('system', 'Sessions reloaded.'); return; }
-    if (cmd === '/help') { addMsg('system', 'Commands: /new, /stop, /sessions, /help. Anything else is sent to Hermes.'); return; }
+    if (cmd === '/help') { addMsg('system', helpText()); return; }
     const userMsg = addMsg('user', text);
     startTurnLocal();
     try { await rpc('slash.exec', { session_id: state.active.id, command: text }); }

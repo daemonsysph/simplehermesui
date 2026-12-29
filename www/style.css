@@ -139,10 +139,14 @@ input:focus,textarea:focus{ border-color:var(--accent); }
 .composer .send{ min-width:68px; height:44px; border-radius:14px; padding:0 14px; }
 .slash-pop{ display:none; position:absolute; left:0; right:0; bottom:calc(100% + 6px); background:var(--surface); border:1px solid var(--line); border-radius:10px; overflow:hidden; z-index:20; box-shadow:0 8px 24px rgba(0,0,0,.35); }
 .slash-pop.show{ display:block; }
-.slash-row{ display:flex; justify-content:space-between; gap:12px; padding:10px 12px; min-height:44px; align-items:center; border-bottom:1px solid var(--line); }
+.slash-row{ display:flex; justify-content:space-between; gap:12px; padding:10px 12px; min-height:44px; align-items:center; border-bottom:1px solid var(--line); cursor:pointer; }
 .slash-row:last-child{ border-bottom:0; }
+.slash-row:hover,.slash-row.active{ background:color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+.slash-row.active b{ color:var(--accent); }
 .slash-row b{ font-family:var(--mono); font-size:13px; }
 .slash-row span{ color:var(--muted); font-size:12px; }
+.slash-hint{ padding:10px 12px; font-size:12.5px; line-height:1.45; color:var(--muted); }
+.slash-hint b{ font-family:var(--mono); color:var(--text); }
 
 /* drawer */
 .scrim{ display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:30; }

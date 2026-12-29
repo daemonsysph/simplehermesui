@@ -43,5 +43,10 @@ code "$BASE/app.js" >/dev/null
 if grep -qF 'empty-state' /tmp/smoke_body && grep -qF 'id="conn"' /tmp/smoke_body && grep -qF 'renderEmptyState' /tmp/smoke_body; then echo "PASS app.js renders empty-state + connection notice"; pass=$((pass+1)); else echo "FAIL app.js missing empty-state/conn"; fail=$((fail+1)); fi
 check "GET /lib.js exports empty starters + conn copy" 2 "$(code "$BASE/lib.js" >/dev/null; grep -cE 'export (const EMPTY_STARTERS|function connView)' /tmp/smoke_body)"
 check "GET /style.css serves empty-state + conn styles" 2 "$(code "$BASE/style.css" >/dev/null; grep -cE '^\.(empty|conn)\{' /tmp/smoke_body)"
+# slash-command palette: keyboard helpers, hint, active row
+code "$BASE/app.js" >/dev/null
+if grep -qF 'acceptSlash' /tmp/smoke_body && grep -qF 'slash-hint' /tmp/smoke_body && grep -qF 'aria-activedescendant' /tmp/smoke_body; then echo "PASS app.js wires slash palette keyboard + hint"; pass=$((pass+1)); else echo "FAIL app.js missing slash palette wiring"; fail=$((fail+1)); fi
+check "GET /lib.js exports slash palette helpers" 5 "$(code "$BASE/lib.js" >/dev/null; grep -cE 'export (const SLASH_CMDS|function (slashQuery|slashMatches|slashKey|helpText))' /tmp/smoke_body)"
+check "GET /style.css serves active slash row + hint styles" 2 "$(code "$BASE/style.css" >/dev/null; grep -cE '\.(slash-row\.active|slash-hint)\{' /tmp/smoke_body; true)"
 echo "--- $pass passed, $fail failed"
 exit $([ "$fail" -eq 0 ] && echo 0 || echo 1)

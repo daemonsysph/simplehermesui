@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView } from '../www/lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText } from '../www/lib.js';
 
 test('esc escapes html metacharacters', () => {
   assert.equal(esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
@@ -192,4 +192,45 @@ test('EMPTY_STARTERS offers full, sendable starter prompts', () => {
     assert.equal(typeof s, 'string');
     assert.ok(s.trim().length >= 8, 'starter should be a complete prompt');
   }
+});
+
+test('slashQuery only matches a bare slash token', () => {
+  assert.equal(slashQuery('/'), '/');
+  assert.equal(slashQuery('/HE'), '/he');
+  assert.equal(slashQuery('  /he'), '');
+  assert.equal(slashQuery('/help me'), '');
+  assert.equal(slashQuery('hello'), '');
+  assert.equal(slashQuery(''), '');
+  assert.equal(slashQuery(null), '');
+});
+test('slashMatches filters commands by prefix', () => {
+  assert.deepEqual(slashMatches('/').map(c => c.cmd), SLASH_CMDS.map(c => c.cmd));
+  assert.deepEqual(slashMatches('/s').map(c => c.cmd), ['/stop', '/sessions']);
+  assert.deepEqual(slashMatches('/he').map(c => c.cmd), ['/help']);
+  assert.deepEqual(slashMatches('/zzz'), []);
+  assert.deepEqual(slashMatches('/help now'), []);
+  // custom command list
+  assert.deepEqual(slashMatches('/a', [{ cmd: '/alpha', desc: 'x' }]).map(c => c.cmd), ['/alpha']);
+});
+test('slashKey moves, accepts, sends exact commands, and dismisses', () => {
+  const items = slashMatches('/');
+  assert.deepEqual(slashKey('ArrowDown', '/', items, -1), { action: 'move', index: 0 });
+  assert.deepEqual(slashKey('ArrowDown', '/', items, items.length - 1), { action: 'move', index: 0 });
+  assert.deepEqual(slashKey('ArrowUp', '/', items, -1), { action: 'move', index: items.length - 1 });
+  assert.deepEqual(slashKey('ArrowUp', '/', items, 0), { action: 'move', index: items.length - 1 });
+  assert.deepEqual(slashKey('Tab', '/he', slashMatches('/he'), -1), { action: 'accept', index: 0 });
+  assert.deepEqual(slashKey('Enter', '/he', slashMatches('/he'), -1), { action: 'accept', index: 0 });
+  assert.deepEqual(slashKey('Enter', '/help', items, -1), { action: 'send', index: -1 });
+  assert.deepEqual(slashKey('Enter', '/s', slashMatches('/s'), 1), { action: 'accept', index: 1 });
+  assert.deepEqual(slashKey('Escape', '/he', items, 0), { action: 'close', index: -1 });
+  // unknown command hint (no matches) leaves Enter to send normally
+  assert.deepEqual(slashKey('Enter', '/zzz', [], -1), { action: 'none', index: -1 });
+  assert.deepEqual(slashKey('ArrowDown', '/zzz', [], -1), { action: 'none', index: -1 });
+});
+test('helpText lists every slash command plus the send-to-Hermes note', () => {
+  const t = helpText();
+  for (const c of SLASH_CMDS) assert.ok(t.includes(c.cmd), 'help includes ' + c.cmd);
+  assert.ok(t.split('\n').length >= SLASH_CMDS.length + 2);
+  assert.match(t, /sent to Hermes/);
+  assert.ok(helpText([{ cmd: '/x', desc: 'do x' }]).includes('/x — do x'));
 });

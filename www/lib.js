@@ -247,6 +247,59 @@ export const EMPTY_STARTERS = [
   'Help me debug a failing command',
 ];
 
+/* ---------- slash-command palette ---------- */
+
+export const SLASH_CMDS = [
+  { cmd: '/new', desc: 'Start a new chat' },
+  { cmd: '/stop', desc: 'Stop the running turn' },
+  { cmd: '/sessions', desc: 'Reload the session list' },
+  { cmd: '/help', desc: 'Show commands' },
+];
+
+// The active slash token, lowercased, while the composer holds a bare "/..."
+// (no whitespace yet); '' once arguments or ordinary prose begin.
+export function slashQuery(text){
+  const s = String(text ?? '');
+  if (!s.startsWith('/') || /\s/.test(s)) return '';
+  return s.toLowerCase();
+}
+
+// Commands matching the current composer text.
+export function slashMatches(text, cmds = SLASH_CMDS){
+  const q = slashQuery(text);
+  return q ? cmds.filter(c => c.cmd.startsWith(q)) : [];
+}
+
+// Keyboard handling while the palette is open. Returns one of:
+//   {action:'move', index}    arrow keys move the highlight (wraps)
+//   {action:'accept', index}  tab / enter completes the highlighted command
+//   {action:'send'}           enter sends the typed text as-is (exact command)
+//   {action:'close'}          escape dismisses the palette
+//   {action:'none'}           let the default textarea behavior run
+export function slashKey(key, text, matches, active = -1){
+  const items = Array.isArray(matches) ? matches : [];
+  if (key === 'Escape') return { action: 'close', index: -1 };
+  if (!items.length) return { action: 'none', index: -1 };
+  if (key === 'ArrowDown' || key === 'ArrowUp') {
+    const delta = key === 'ArrowDown' ? 1 : -1;
+    const base = active < 0 ? (delta > 0 ? -1 : 0) : active;
+    return { action: 'move', index: (base + delta + items.length) % items.length };
+  }
+  if (key === 'Tab') return { action: 'accept', index: active >= 0 ? active : 0 };
+  if (key === 'Enter') {
+    const typed = String(text ?? '').trim().toLowerCase();
+    if (items.some(c => c.cmd === typed)) return { action: 'send', index: -1 };
+    return { action: 'accept', index: active >= 0 ? active : 0 };
+  }
+  return { action: 'none', index: -1 };
+}
+
+// One-line-per-command /help output, kept in sync with the palette list.
+export function helpText(cmds = SLASH_CMDS){
+  const lines = (cmds || []).map(c => c.cmd + ' — ' + c.desc);
+  return 'Commands\n' + lines.join('\n') + '\n\nAnything else starting with / is sent to Hermes.';
+}
+
 // Header label + connection notice for each websocket state. The notice is
 // empty while connecting/connected so boot never flashes a warning; it tells
 // the user their draft is safe once the connection actually drops.
