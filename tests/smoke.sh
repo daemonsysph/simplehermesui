@@ -19,6 +19,8 @@ check "missing asset is 404" 404 "$(code "$BASE/nope.js")"
 check "proxied /api/status is 200" 200 "$(code "$BASE/api/status")"
 grep -q '"gateway_running"' /tmp/smoke_body && { echo "PASS status contains gateway_running"; pass=$((pass+1)); } || { echo "FAIL status body"; fail=$((fail+1)); }
 check "proxied /api/auth/me unauthenticated is 401" 401 "$(code "$BASE/api/auth/me")"
+check "auth probe /api/ui/session is 200 when logged out" 200 "$(code "$BASE/api/ui/session")"
+grep -q '"authenticated":false' /tmp/smoke_body && { echo "PASS auth probe reports authenticated:false"; pass=$((pass+1)); } || { echo "FAIL auth probe body: $(cat /tmp/smoke_body)"; fail=$((fail+1)); }
 check "bogus password login is 401" 401 "$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"provider":"basic","username":"smoke","password":"wrong","next":""}' "$BASE/auth/password-login")"
 ws_code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$BASE/api/ws?ticket=bogus" || true)
 check "WS upgrade passes through to gateway (403 bogus ticket)" 403 "$ws_code"

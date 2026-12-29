@@ -61,6 +61,9 @@ fn handle(mut client: TcpStream, upstream: String, www: String, wake: String, ho
         // pre-existing port-80 destination: the wake dashboard on its own port.
         return proxy(client, wake, &head, &extra, "", false);
     }
+    if path == "/api/ui/session" && method == "GET" {
+        return auth_probe(client, upstream, &head, &extra, &public_origin);
+    }
     if is_proxy(&path) { proxy(client, upstream, &head, &extra, &public_origin, true) }
     else { serve_static(&mut client, &method, &path, &www) }
 }
@@ -116,6 +119,66 @@ fn proxy(mut client: TcpStream, upstream: String, head: &str, extra: &[u8], publ
     Ok(())
 }
 
+
+/// Proxy-local auth probe: asks the gateway's /api/auth/me with the client's cookie,
+/// but always answers the browser with HTTP 200 `{authenticated: bool}` so a logged-out
+/// visit does not log a 401 console error (which costs Lighthouse best-practices) while
+/// keeping the gateway's own 401 contract intact for other callers.
+fn auth_probe(mut client: TcpStream, upstream: String, head: &str, extra: &[u8], public_origin: &str) -> std::io::Result<()> {
+    let unauth = b"{\"authenticated\":false}";
+    let addr: SocketAddr = match upstream.parse() { Ok(a) => a, Err(_) => return respond(&mut client, 502, "Bad Gateway", b"{\"authenticated\":false,\"gateway\":\"unreachable\"}", "application/json") };
+    let mut up = match TcpStream::connect(addr) {
+        Ok(s) => s,
+        Err(_) => return respond(&mut client, 502, "Bad Gateway", b"{\"authenticated\":false,\"gateway\":\"unreachable\"}", "application/json"),
+    };
+    let _ = up.set_nodelay(true);
+    let probe_head = replace_request_target(head, "/api/auth/me");
+    let out = rewrite_head(&probe_head, &upstream, false, public_origin, true);
+    up.write_all(out.as_bytes())?;
+    if !extra.is_empty() { up.write_all(extra)?; }
+    let mut resp: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 4096];
+    loop {
+        match up.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => {
+                resp.extend_from_slice(&tmp[..n]);
+                if resp.len() > 65536 { break; }
+            }
+            Err(_) => break,
+        }
+    }
+    let code = response_status(&String::from_utf8_lossy(&resp));
+    if code == 200 {
+        respond(&mut client, 200, "OK", b"{\"authenticated\":true}", "application/json")
+    } else {
+        respond(&mut client, 200, "OK", unauth, "application/json")
+    }
+}
+
+fn replace_request_target(head: &str, target: &str) -> String {
+    let mut out = String::new();
+    let mut lines = head.split("\r\n");
+    let first = lines.next().unwrap_or("");
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or("GET");
+    let version = parts.nth(1).unwrap_or("HTTP/1.1");
+    out.push_str(&format!("{} {} {}\r\n", method, target, version));
+    for line in lines {
+        if line.is_empty() { continue; }
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out.push_str("\r\n");
+    out
+}
+
+fn response_status(resp: &str) -> u16 {
+    resp.split("\r\n").next().unwrap_or("")
+        .split_whitespace().nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
 
 fn rewrite_head(head: &str, upstream: &str, is_upgrade: bool, public_origin: &str, rewrite_origin: bool) -> String {
     let mut out = String::new();
@@ -349,6 +412,62 @@ mod tests {
         let out = rewrite_head(head, "127.0.0.1:9119", false, "http://192.168.0.230:9119", true);
         assert!(out.contains("Origin: http://192.168.0.230:9119\r\n"));
         assert!(out.contains("Referer: http://192.168.0.230:9119/index.html?x=1\r\n"));
+    }
+
+    #[test]
+    fn replaces_request_target_and_parses_status() {
+        let head = "GET /api/ui/session?x=1 HTTP/1.1\r\nHost: hermesui.lan\r\nCookie: a=b\r\n\r\n";
+        let out = replace_request_target(head, "/api/auth/me");
+        assert!(out.starts_with("GET /api/auth/me HTTP/1.1\r\n"));
+        assert!(out.contains("Cookie: a=b\r\n"));
+        assert!(out.ends_with("\r\n\r\n"));
+        assert_eq!(response_status("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"), 401);
+        assert_eq!(response_status("HTTP/1.1 200 OK\r\n\r\n"), 200);
+        assert_eq!(response_status("garbage"), 0);
+    }
+
+    fn auth_probe_against(fake_status: &'static str, fake_body: &'static str) -> String {
+        let up_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_addr = up_listener.local_addr().unwrap();
+        let up = thread::spawn(move || {
+            let (mut s, _) = up_listener.accept().unwrap();
+            let mut req = [0u8; 4096];
+            let n = s.read(&mut req).unwrap_or(0);
+            let req = String::from_utf8_lossy(&req[..n]).to_string();
+            assert!(req.starts_with("GET /api/auth/me HTTP/1.1\r\n"), "unexpected upstream request: {}", req);
+            let resp = format!("HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", fake_status, fake_body.len(), fake_body);
+            let _ = s.write_all(resp.as_bytes());
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let t = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let _ = auth_probe(s, up_addr.to_string(), &head, &[], "http://192.168.0.230:9119");
+        });
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.write_all(b"GET /api/ui/session HTTP/1.1\r\nHost: hermesui.lan\r\nCookie: sid=x\r\n\r\n").unwrap();
+        let mut resp = String::new();
+        c.read_to_string(&mut resp).unwrap();
+        t.join().unwrap();
+        up.join().unwrap();
+        resp
+    }
+
+    #[test]
+    fn auth_probe_turns_401_into_200_false() {
+        let resp = auth_probe_against("401 Unauthorized", "{\"error\":\"unauthenticated\"}");
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{}", resp);
+        assert!(resp.ends_with("{\"authenticated\":false}"), "{}", resp);
+    }
+
+    #[test]
+    fn auth_probe_reports_true_when_gateway_200() {
+        let resp = auth_probe_against("200 OK", "{\"user\":\"haxxor\"}");
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{}", resp);
+        assert!(resp.ends_with("{\"authenticated\":true}"), "{}", resp);
     }
 
     #[test]

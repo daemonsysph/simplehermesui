@@ -48,11 +48,20 @@ function renderLogin(err){
   };
 }
 
+async function isAuthed(){
+  // Proxy-local probe: always HTTP 200, so a logged-out visit logs no 401 console error.
+  const r = await fetch('/api/ui/session', { credentials:'include' });
+  if (r.status === 502) throw new Error('Gateway unreachable');
+  let d = null;
+  try { d = await r.json(); } catch (e) {}
+  return !!(r.ok && d && d.authenticated);
+}
+
 async function boot(){
-  let me;
-  try { me = await fetch('/api/auth/me', { credentials:'include' }); }
+  let authed;
+  try { authed = await isAuthed(); }
   catch (e) { renderLogin('Gateway unreachable'); return; }
-  if (!me.ok) { state.authed = false; renderLogin(); return; }
+  if (!authed) { state.authed = false; renderLogin(); return; }
   state.authed = true; renderChat(); startTicker(); connect();
 }
 
@@ -429,7 +438,7 @@ async function connect(){
     state.connectErr = 'ws closed ' + e.code + (e.reason ? ' ' + e.reason : '');
     diagOnce(state.connectErr);
     if (e.code === 4401) {
-      try { const me = await fetch('/api/auth/me', { credentials:'include' }); if (!me.ok) { renderLogin('Session expired — sign in again'); return; } } catch (err) {}
+      try { if (!(await isAuthed())) { renderLogin('Session expired — sign in again'); return; } } catch (err) { renderLogin('Gateway unreachable'); return; }
     }
     if (state.authed) { setWs('reconnecting'); scheduleReconnect(); }
   };
