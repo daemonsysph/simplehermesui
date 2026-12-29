@@ -626,7 +626,8 @@ function startTurnLocal(){
 }
 async function promptSubmit(text, alreadyStarted){
   if (!alreadyStarted) startTurnLocal();
-  try { const res = await rpc('prompt.submit', { session_id: state.active.id, text }); if (res && res.execution_generation != null) state.execGen = res.execution_generation; }
+  const submissionId = (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('s' + Date.now() + Math.random().toString(36).slice(2, 10));
+  try { const res = await rpc('prompt.submit', { session_id: state.active.id, text, submission_id: submissionId }); if (res && res.execution_generation != null) state.execGen = res.execution_generation; }
   catch (e) {
     state.working = false; state.turnStarted = 0;
     finishWorkBlock(false); updateSendBtn();
