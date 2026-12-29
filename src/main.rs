@@ -10,15 +10,17 @@ fn main() {
     let www = std::env::args().nth(3).unwrap_or_else(|| "/root/simplehermesui/www".into());
     let wake = std::env::args().nth(4).unwrap_or_else(|| "127.0.0.1:8300".into());
     let hosts = std::env::args().nth(5).unwrap_or_else(|| "hermesui.lan,127.0.0.1,localhost".into());
+    let public_origin = std::env::args().nth(6).unwrap_or_else(|| "http://192.168.0.230:9119".into());
     let listener = TcpListener::bind(&bind).expect("bind failed");
-    eprintln!("simplehermesui listening on {} -> gateway {}, wake {}, www {}, hosts {}", bind, upstream, wake, www, hosts);
+    eprintln!("simplehermesui listening on {} -> gateway {}, wake {}, www {}, hosts {}, public_origin {}", bind, upstream, wake, www, hosts, public_origin);
     for conn in listener.incoming() {
         let upstream = upstream.clone();
         let www = www.clone();
         let wake = wake.clone();
         let hosts = hosts.clone();
+        let public_origin = public_origin.clone();
         match conn {
-            Ok(stream) => { thread::spawn(move || { let _ = handle(stream, upstream, www, wake, hosts); }); }
+            Ok(stream) => { thread::spawn(move || { let _ = handle(stream, upstream, www, wake, hosts, public_origin); }); }
             Err(e) => eprintln!("accept: {}", e),
         }
     }
@@ -29,7 +31,7 @@ fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-fn handle(mut client: TcpStream, upstream: String, www: String, wake: String, hosts: String) -> std::io::Result<()> {
+fn handle(mut client: TcpStream, upstream: String, www: String, wake: String, hosts: String, public_origin: String) -> std::io::Result<()> {
     let _ = client.set_nodelay(true);
     let mut buf: Vec<u8> = Vec::with_capacity(8192);
     let mut tmp = [0u8; 4096];
@@ -57,9 +59,9 @@ fn handle(mut client: TcpStream, upstream: String, www: String, wake: String, ho
     if !is_hermes_host(&host, &hosts) {
         // Any other Host (e.g. the raw LAN IP or a wake-dashboard alias) keeps the
         // pre-existing port-80 destination: the wake dashboard on its own port.
-        return proxy(client, wake, &head, &extra);
+        return proxy(client, wake, &head, &extra, "", false);
     }
-    if is_proxy(&path) { proxy(client, upstream, &head, &extra) }
+    if is_proxy(&path) { proxy(client, upstream, &head, &extra, &public_origin, true) }
     else { serve_static(&mut client, &method, &path, &www) }
 }
 
@@ -90,7 +92,7 @@ fn is_proxy(path: &str) -> bool {
     path == "/login" || path.starts_with("/api/") || path.starts_with("/auth/") || path.starts_with("/webapp/")
 }
 
-fn proxy(mut client: TcpStream, upstream: String, head: &str, extra: &[u8]) -> std::io::Result<()> {
+fn proxy(mut client: TcpStream, upstream: String, head: &str, extra: &[u8], public_origin: &str, rewrite_origin: bool) -> std::io::Result<()> {
     let is_upgrade = head.to_ascii_lowercase().contains("upgrade: websocket");
     let addr: SocketAddr = match upstream.parse() { Ok(a) => a, Err(_) => return Ok(()) };
     let mut up = match TcpStream::connect(addr) {
@@ -98,7 +100,7 @@ fn proxy(mut client: TcpStream, upstream: String, head: &str, extra: &[u8]) -> s
         Err(_) => { let _ = respond(&mut client, 502, "Bad Gateway", b"gateway unreachable\n", "text/plain"); return Ok(()); }
     };
     let _ = up.set_nodelay(true);
-    let out = rewrite_head(head, &upstream, is_upgrade);
+    let out = rewrite_head(head, &upstream, is_upgrade, public_origin, rewrite_origin);
     up.write_all(out.as_bytes())?;
     if !extra.is_empty() { up.write_all(extra)?; }
     let mut c_read = client.try_clone()?;
@@ -115,7 +117,7 @@ fn proxy(mut client: TcpStream, upstream: String, head: &str, extra: &[u8]) -> s
 }
 
 
-fn rewrite_head(head: &str, upstream: &str, is_upgrade: bool) -> String {
+fn rewrite_head(head: &str, upstream: &str, is_upgrade: bool, public_origin: &str, rewrite_origin: bool) -> String {
     let mut out = String::new();
     let mut lines = head.split("\r\n");
     if let Some(request_line) = lines.next() { out.push_str(request_line); out.push_str("\r\n"); }
@@ -123,8 +125,16 @@ fn rewrite_head(head: &str, upstream: &str, is_upgrade: bool) -> String {
     for line in lines {
         if line.is_empty() { continue; }
         let name = line.split(':').next().unwrap_or("").trim();
+        let value = line.split_once(':').map(|x| x.1.trim()).unwrap_or("");
         if name.eq_ignore_ascii_case("host") {
             out.push_str(&format!("Host: {}\r\n", upstream));
+        } else if rewrite_origin && name.eq_ignore_ascii_case("origin") {
+            // The Webapp's own_origin_cookie_writes gate compares the browser's Origin with the
+            // listener's public_url. Present the listener's public origin, since the browser's
+            // page origin (hermesui.lan) is a reverse-proxy alias it does not know.
+            out.push_str(&format!("Origin: {}\r\n", public_origin));
+        } else if rewrite_origin && name.eq_ignore_ascii_case("referer") {
+            out.push_str(&format!("Referer: {}\r\n", rewrite_referer(value, public_origin)));
         } else if name.eq_ignore_ascii_case("connection") {
             had_connection = true;
             if is_upgrade { out.push_str(line); out.push_str("\r\n"); }
@@ -134,6 +144,16 @@ fn rewrite_head(head: &str, upstream: &str, is_upgrade: bool) -> String {
     if !is_upgrade && !had_connection { out.push_str("Connection: close\r\n"); }
     out.push_str("\r\n");
     out
+}
+
+fn rewrite_referer(value: &str, public_origin: &str) -> String {
+    if let Some(pos) = value.find("://") {
+        let rest = &value[pos + 3..];
+        if let Some(slash) = rest.find('/') {
+            return format!("{}{}", public_origin.trim_end_matches('/'), &rest[slash..]);
+        }
+    }
+    public_origin.to_string()
 }
 
 fn respond(client: &mut TcpStream, code: u16, reason: &str, body: &[u8], ctype: &str) -> std::io::Result<()> {
@@ -242,7 +262,7 @@ mod tests {
     #[test]
     fn rewrites_host_and_connection() {
         let head = "GET /api/status HTTP/1.1\r\nHost: hermesui.lan\r\nAccept: */*\r\n\r\n";
-        let out = rewrite_head(head, "127.0.0.1:9119", false);
+        let out = rewrite_head(head, "127.0.0.1:9119", false, "", false);
         assert!(out.contains("Host: 127.0.0.1:9119\r\n"));
         assert!(out.contains("Connection: close\r\n"));
         assert!(!out.contains("hermesui.lan"));
@@ -252,7 +272,7 @@ mod tests {
     #[test]
     fn keeps_websocket_upgrade_headers() {
         let head = "GET /api/ws?ticket=t HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
-        let out = rewrite_head(head, "127.0.0.1:9119", true);
+        let out = rewrite_head(head, "127.0.0.1:9119", true, "", false);
         assert!(out.contains("Connection: Upgrade\r\n"));
         assert!(out.contains("Upgrade: websocket\r\n"));
         assert!(!out.contains("Connection: close"));
@@ -317,5 +337,20 @@ mod tests {
         assert!(is_hermes_host("localhost:9130", hosts));
         assert!(!is_hermes_host("192.168.0.230", hosts));
         assert!(!is_hermes_host("", hosts));
+    }
+
+    #[test]
+    fn rewrites_origin_and_referer_to_public_origin() {
+        let head = "POST /api/webapp/socket-ticket HTTP/1.1\r\nHost: hermesui.lan\r\nOrigin: http://hermesui.lan\r\nReferer: http://hermesui.lan/index.html?x=1\r\n\r\n";
+        let out = rewrite_head(head, "127.0.0.1:9119", false, "http://192.168.0.230:9119", true);
+        assert!(out.contains("Origin: http://192.168.0.230:9119\r\n"));
+        assert!(out.contains("Referer: http://192.168.0.230:9119/index.html?x=1\r\n"));
+    }
+
+    #[test]
+    fn leaves_origin_alone_when_not_rewriting() {
+        let head = "POST /x HTTP/1.1\r\nHost: h\r\nOrigin: http://hermesui.lan\r\n\r\n";
+        let out = rewrite_head(head, "127.0.0.1:8300", false, "http://192.168.0.230:9119", false);
+        assert!(out.contains("Origin: http://hermesui.lan\r\n"));
     }
 }
