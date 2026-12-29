@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard, ensureKatex } from '../www/lib.js';
+import { esc, md, fmtDur, rpcErrorText, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard, ensureKatex } from '../www/lib.js';
 
 test('esc escapes html metacharacters', () => {
   assert.equal(esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
@@ -282,4 +282,13 @@ test('md keeps markdown syntax literal inside code and math', () => {
   assert.equal(md('`# not a heading`'), '<code># not a heading</code>');
   assert.match(md('```md\n- item\n# head\n```'), /<code class="lang-md">- item\n# head<\/code>/);
   assert.equal(md('# head with $x$'), '<h1>head with $x$</h1>');
+});
+
+test('rpcErrorText keeps message and appends gateway detail/reason', () => {
+  assert.equal(rpcErrorText({ code: 4001, message: 'invalid_params' }), 'invalid_params');
+  assert.equal(rpcErrorText({ code: 4001, message: 'invalid_params', data: { detail: 'text: required' } }), 'invalid_params: text: required');
+  assert.equal(rpcErrorText({ message: 'invalid_params', data: { reason: 'missing_field' } }), 'invalid_params: missing_field');
+  assert.equal(rpcErrorText({ message: 'invalid_params', data: 'no such session' }), 'invalid_params: no such session');
+  assert.equal(rpcErrorText({ message: 'No session' }), 'No session');
+  assert.equal(rpcErrorText(null), 'request failed');
 });

@@ -1,4 +1,4 @@
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard } from './lib.js';
+import { esc, md, fmtDur, rpcErrorText, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard } from './lib.js';
 const app = document.getElementById('app');
 let refs = {};
 
@@ -123,7 +123,7 @@ function renderChat(){
   if (connRetry) connRetry.onclick = () => { if (state.ready) return; state.reconnectDelay = 1000; connect(); };
   refs.banner.onclick = () => { const el = refs.col && refs.col.querySelector('.prompt-card:not(.answered):not(.settled)'); if (el && el.scrollIntoView) el.scrollIntoView({ block:'center', behavior:'smooth' }); else scrollBottom(true); };
   state.slashItems = []; state.slashActive = -1;
-  refs.input.addEventListener('input', () => { autosize(); renderSlash(); saveDraft(refs.input.value); });
+  refs.input.addEventListener('input', () => { autosize(); renderSlash(); saveDraft(refs.input.value); updateSendBtn(); });
   refs.input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (refs.slashPop && refs.slashPop.classList.contains('show')) {
@@ -142,6 +142,7 @@ function renderChat(){
   updateSendBtn();
   autosize();
   if (refs.input && !refs.input.value) { const d = loadDraft(); if (d) { refs.input.value = d; autosize(); } }
+  updateSendBtn();
 }
 /* ---------- empty state ---------- */
 function removeEmpty(){
@@ -305,7 +306,8 @@ function updateSendBtn(){
   // Offline: keep the button clickable so a tap re-focuses the draft and
   // surfaces the connection notice, but mark it aria-disabled and quiet.
   const offline = !state.working && !state.ready;
-  if (offline) refs.btnSend.setAttribute('aria-disabled', 'true');
+  const empty = !state.working && !!refs.input && !refs.input.value.trim();
+  if (offline || empty) refs.btnSend.setAttribute('aria-disabled', 'true');
   else refs.btnSend.removeAttribute('aria-disabled');
 }
 let lastDiag = '';
@@ -741,7 +743,7 @@ function onFrame(raw){
   let f; try { f = JSON.parse(raw); } catch (e) { return; }
   if (f.id != null && f.method == null && ('result' in f || 'error' in f)) {
     const p = state.rpcs.get(f.id);
-    if (p) { state.rpcs.delete(f.id); if (f.error) p.reject(new Error(f.error.message || 'request failed')); else p.resolve(f.result); }
+    if (p) { state.rpcs.delete(f.id); if (f.error) p.reject(new Error(rpcErrorText(f.error))); else p.resolve(f.result); }
     return;
   }
   if (f.id != null && f.method && f.method !== 'event') { handleServerRequest(f); return; }
@@ -920,7 +922,7 @@ async function send(){
   }
   const ta = refs.input; const text = ta.value.trim();
   if (!text || state.working) return;
-  ta.value = ''; autosize(); clearDraft(); hideSlash();
+  ta.value = ''; autosize(); clearDraft(); updateSendBtn(); hideSlash();
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].toLowerCase();
     if (cmd === '/new') { await newSession(); return; }
@@ -970,7 +972,7 @@ async function promptSubmit(text, alreadyStarted, userMsg){
   } catch (e) {
     state.working = false; state.turnStarted = 0;
     finishWorkBlock(false); updateSendBtn();
-    if (refs.input && !refs.input.value) { refs.input.value = text; saveDraft(text); autosize(); refs.input.focus(); }
+    if (refs.input && !refs.input.value) { refs.input.value = text; saveDraft(text); autosize(); updateSendBtn(); refs.input.focus(); }
     if (userMsg) userMsg.el.classList.add('failed');
     const failed = { text, msg: userMsg || null };
     state.failedPrompt = failed;

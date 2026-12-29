@@ -406,3 +406,19 @@ export function connView(wsState, err){
   const full = (wsState === 'reconnecting' && err) ? label + ' (' + String(err).slice(0, 70) + ')' : label;
   return { cls, label: full, notice };
 }
+
+// Human-readable message for a JSON-RPC error frame: keep the code message and
+// append the gateway's detail/reason when it adds information (canonical wire
+// refusals carry details like "invalid params for prompt.submit: ...").
+export function rpcErrorText(error){
+  if (!error) return 'request failed';
+  let msg = error.message || 'request failed';
+  const data = error.data;
+  let detail = '';
+  if (data && typeof data === 'object') detail = data.detail || data.reason || '';
+  else if (typeof data === 'string') detail = data;
+  if (typeof detail !== 'string') { try { detail = JSON.stringify(detail); } catch (e) { detail = ''; } }
+  detail = detail.trim();
+  if (detail && detail !== msg && !msg.includes(detail)) msg += ': ' + detail;
+  return msg;
+}
