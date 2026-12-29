@@ -56,6 +56,11 @@ async function boot(){
   state.authed = true; renderChat(); startTicker(); connect();
 }
 
+/* ---------- draft persistence (never lose a failed send) ---------- */
+function saveDraft(v){ try { if (v) localStorage.setItem('hermesui:draft', v); else localStorage.removeItem('hermesui:draft'); } catch(e){} }
+function loadDraft(){ try { return localStorage.getItem('hermesui:draft') || ''; } catch(e){ return ''; } }
+function clearDraft(){ try { localStorage.removeItem('hermesui:draft'); } catch(e){} }
+
 /* ---------- chat view ---------- */
 function renderChat(){
   app.innerHTML = `
@@ -106,10 +111,11 @@ function renderChat(){
   document.getElementById('btn-logout').onclick = async () => { try { await fetch('/auth/logout', { method:'POST', credentials:'include' }); } catch(e){} location.reload(); };
   refs.btnSend.onclick = () => { if (state.working) stopTurn(); else send(); };
   refs.banner.onclick = () => scrollBottom(true);
-  refs.input.addEventListener('input', () => { autosize(); renderSlash(); });
+  refs.input.addEventListener('input', () => { autosize(); renderSlash(); saveDraft(refs.input.value); });
   refs.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (state.working) stopTurn(); else send(); } });
   updateHeader(); updateSendBtn(); setWs(state.wsState);
   autosize();
+  if (refs.input && !refs.input.value) { const d = loadDraft(); if (d) { refs.input.value = d; autosize(); } }
 }
 function openDrawer(){ refs.drawer.classList.add('open'); refs.scrim.classList.add('show'); }
 function closeDrawer(){ refs.drawer.classList.remove('open'); refs.scrim.classList.remove('show'); }
@@ -603,7 +609,7 @@ async function send(){
   if (!state.ready || !state.active) return;
   const ta = refs.input; const text = ta.value.trim();
   if (!text || state.working) return;
-  ta.value = ''; autosize(); refs.slashPop.classList.remove('show');
+  ta.value = ''; autosize(); clearDraft(); refs.slashPop.classList.remove('show');
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].toLowerCase();
     if (cmd === '/new') { await newSession(); return; }
@@ -627,10 +633,11 @@ function startTurnLocal(){
 async function promptSubmit(text, alreadyStarted){
   if (!alreadyStarted) startTurnLocal();
   const submissionId = (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('s' + Date.now() + Math.random().toString(36).slice(2, 10));
-  try { const res = await rpc('prompt.submit', { session_id: state.active.id, text, submission_id: submissionId }); if (res && res.execution_generation != null) state.execGen = res.execution_generation; }
+  try { const res = await rpc('prompt.submit', { session_id: state.active.id, text, submission_id: submissionId }); if (res && res.execution_generation != null) state.execGen = res.execution_generation; clearDraft(); }
   catch (e) {
     state.working = false; state.turnStarted = 0;
     finishWorkBlock(false); updateSendBtn();
+    if (refs.input && !refs.input.value) { refs.input.value = text; saveDraft(text); autosize(); refs.input.focus(); }
     addMsg('error', 'Send failed: ' + e.message);
   }
 }
@@ -667,4 +674,16 @@ function startTicker(){
 
 boot();
 
-if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, openSession };
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('.code-block .copy') : null;
+    if (!b) return;
+    const block = b.closest('.code-block');
+    const code = block && block.querySelector('code');
+    if (!code) return;
+    const done = () => { const old = b.textContent; b.textContent = 'Copied'; setTimeout(() => { b.textContent = old; }, 1200); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code.textContent).then(done).catch(() => {});
+  });
+}
+if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, openSession, addMsg };

@@ -201,6 +201,9 @@ fn content_type(path: &Path) -> &'static str {
         "webmanifest" => "application/manifest+json",
         "svg" => "image/svg+xml",
         "png" => "image/png",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
         _ => "application/octet-stream",
     }
 }
@@ -257,6 +260,7 @@ mod tests {
         assert_eq!(content_type(Path::new("a/app.js")), "text/javascript; charset=utf-8");
         assert_eq!(content_type(Path::new("a/style.css")), "text/css; charset=utf-8");
         assert_eq!(content_type(Path::new("a/b.bin")), "application/octet-stream");
+        assert_eq!(content_type(Path::new("a/katex.woff2")), "font/woff2");
     }
 
     #[test]
