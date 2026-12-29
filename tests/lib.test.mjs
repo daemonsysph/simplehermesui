@@ -38,6 +38,35 @@ test('md leaves math untouched when katex is unavailable', () => {
   assert.equal(md('cost $5 only'), 'cost $5 only');
 });
 
+test('md renders an unclosed fence while streaming instead of escaping it', () => {
+  const out = md('here is code:\n```js\nconst a = 1;\nif (a < 2) {');
+  assert.match(out, /^here is code:<div class="code-block streaming">/);
+  assert.match(out, /<code class="lang-js">const a = 1;\nif \(a &lt; 2\) \{<\/code><\/pre><\/div>$/);
+});
+
+test('md handles 4-backtick fences that contain triple backticks', () => {
+  const out = md('````md\n```js\nx\n```\n````');
+  assert.equal((out.match(/code-block/g) || []).length, 1);
+  assert.match(out, /<code class="lang-md">```js\nx\n```<\/code>/);
+});
+
+test('md supports multi-backtick inline code spans with nested single backticks', () => {
+  assert.equal(md('use ``a ` b`` now'), 'use <code>a ` b</code> now');
+  assert.equal(md('`` `x` ``'), '<code>`x`</code>');
+  assert.equal(md('a ` b'), 'a ` b');
+});
+
+test('md treats currency amounts as text, not math', () => {
+  globalThis.katex = { renderToString: (tex, opts) => `<span data-math="${opts.displayMode ? 'D' : 'I'}">${tex}</span>` };
+  assert.equal(md('price $5-$10 per seat'), 'price $5-$10 per seat');
+  assert.equal(md('between $5 and $10 today'), 'between $5 and $10 today');
+  assert.equal(md('$100, $200 total'), '$100, $200 total');
+  assert.equal(md('only $5$ left'), 'only $5$ left');
+  assert.equal(md('it costs $5 and $x$'), 'it costs $5 and <span data-math="I">x</span>');
+  assert.equal(md('$2+2$'), '<span data-math="I">2+2</span>');
+  delete globalThis.katex;
+});
+
 test('fmtDur formats seconds and minutes', () => {
   assert.equal(fmtDur(0), '0s');
   assert.equal(fmtDur(4000), '4s');

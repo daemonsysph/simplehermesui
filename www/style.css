@@ -127,5 +127,7 @@ input:focus,textarea:focus{ border-color:var(--accent); }
 .msg .body .code-block .copy{ background:transparent; border:1px solid var(--line); color:var(--text); font-size:11px; padding:3px 8px; border-radius:6px; cursor:pointer; }
 .msg .body .code-block pre{ margin:0; padding:10px; border:0; border-radius:0; background:transparent; overflow-x:auto; white-space:pre; }
 .msg .body .code-block pre code{ border:0; background:none; padding:0; }
+.msg .body .code-block.streaming{ border-style:dashed; }
+.msg .body .code-block.streaming .code-lang::after{ content:' · streaming'; color:var(--muted); }
 .msg .body .katex-display{ overflow-x:auto; overflow-y:hidden; padding:4px 0; }
 .msg .body .katex{ white-space:normal; }
