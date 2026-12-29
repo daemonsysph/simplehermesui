@@ -89,3 +89,12 @@ export function md(t){
 }
 
 export function fmtDur(ms){ const s = Math.max(0, Math.round(ms/1000)); return s < 60 ? s + 's' : Math.floor(s/60) + 'm ' + (s%60) + 's'; }
+
+// Failure/retry helpers. A failed send restores the prompt into the composer as
+// a draft; retrying must never clobber text the user typed in the meantime.
+export function inputAfterRetry(inputValue, failedText){
+  return inputValue === failedText ? '' : inputValue;
+}
+export function draftAfterSend(storedDraft, sentText){
+  return storedDraft === sentText ? '' : storedDraft;
+}

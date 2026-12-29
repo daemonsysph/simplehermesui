@@ -1,4 +1,4 @@
-import { esc, md, fmtDur } from './lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend } from './lib.js';
 const app = document.getElementById('app');
 let refs = {};
 
@@ -8,6 +8,7 @@ const state = {
   statusLine: '', thinking: '', tools: [], pending: [],
   model: '', tokens: null, seq: 0, rpcs: new Map(),
   curMsg: null, workEl: null, reconnectDelay: 1000,
+  failedPrompt: null,
 };
 
 const CMDS = [
@@ -625,30 +626,72 @@ async function send(){
     if (cmd === '/stop') { await stopTurn(); return; }
     if (cmd === '/sessions') { await loadSessions(); addMsg('system', 'Sessions reloaded.'); return; }
     if (cmd === '/help') { addMsg('system', 'Commands: /new, /stop, /sessions, /help. Anything else is sent to Hermes.'); return; }
-    addMsg('user', text);
+    const userMsg = addMsg('user', text);
     startTurnLocal();
     try { await rpc('slash.exec', { session_id: state.active.id, command: text }); }
-    catch (e) { state.working = false; state.turnStarted = 0; finishWorkBlock(false); updateSendBtn(); await promptSubmit(text, true); }
+    catch (e) { state.working = false; state.turnStarted = 0; finishWorkBlock(false); updateSendBtn(); await promptSubmit(text, false, userMsg); }
     return;
   }
-  addMsg('user', text);
-  await promptSubmit(text);
+  const userMsg = addMsg('user', text);
+  await promptSubmit(text, false, userMsg);
 }
 
 function startTurnLocal(){
   state.working = true; state.turnStarted = Date.now(); state.statusLine = '';
   ensureWorkBlock(); updateSendBtn();
 }
-async function promptSubmit(text, alreadyStarted){
+function newSubmissionId(){
+  return (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('s' + Date.now() + Math.random().toString(36).slice(2, 10));
+}
+function addRetryError(message, failed){
+  const msg = addMsg('error', message);
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'btn retry'; b.textContent = 'Retry';
+  b.setAttribute('aria-label', 'Retry sending your message');
+  b.onclick = () => { if (b.disabled) return; b.disabled = true; retryFailed(msg, b, failed); };
+  msg.bodyEl.appendChild(document.createTextNode(' '));
+  msg.bodyEl.appendChild(b);
+  return msg;
+}
+async function promptSubmit(text, alreadyStarted, userMsg){
   if (!alreadyStarted) startTurnLocal();
-  const submissionId = (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('s' + Date.now() + Math.random().toString(36).slice(2, 10));
-  try { const res = await rpc('prompt.submit', { session_id: state.active.id, text, submission_id: submissionId }); if (res && res.execution_generation != null) state.execGen = res.execution_generation; clearDraft(); }
-  catch (e) {
+  const submissionId = newSubmissionId();
+  try {
+    const res = await rpc('prompt.submit', { session_id: state.active.id, text, submission_id: submissionId });
+    if (res && res.execution_generation != null) state.execGen = res.execution_generation;
+    if (userMsg) userMsg.el.classList.remove('failed');
+    state.failedPrompt = null;
+    // Composer was cleared when the prompt was taken; on retry also clear a
+    // restored copy, but never text the user typed since.
+    if (refs.input && refs.input.value === text) { refs.input.value = ''; autosize(); }
+    const keep = draftAfterSend(loadDraft(), text);
+    if (keep) saveDraft(keep); else clearDraft();
+  } catch (e) {
     state.working = false; state.turnStarted = 0;
     finishWorkBlock(false); updateSendBtn();
     if (refs.input && !refs.input.value) { refs.input.value = text; saveDraft(text); autosize(); refs.input.focus(); }
-    addMsg('error', 'Send failed: ' + e.message);
+    if (userMsg) userMsg.el.classList.add('failed');
+    const failed = { text, msg: userMsg || null };
+    state.failedPrompt = failed;
+    addRetryError('Send failed: ' + e.message, failed);
   }
+}
+async function retryFailed(errMsg, btn, failed){
+  failed = failed || state.failedPrompt;
+  if (!failed || state.working || !state.active || !state.ready) { if (btn) btn.disabled = false; return; }
+  if (errMsg) {
+    const i = state.msgs.indexOf(errMsg);
+    if (i >= 0) state.msgs.splice(i, 1);
+    errMsg.el.remove();
+  }
+  if (refs.input) {
+    const next = inputAfterRetry(refs.input.value, failed.text);
+    if (next !== refs.input.value) { refs.input.value = next; autosize(); }
+  }
+  const keep = draftAfterSend(loadDraft(), failed.text);
+  if (keep) saveDraft(keep); else clearDraft();
+  state.failedPrompt = null;
+  await promptSubmit(failed.text, false, failed.msg);
 }
 async function stopTurn(){
   if (!state.active) return;
@@ -695,4 +738,4 @@ if (typeof document !== 'undefined') {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code.textContent).then(done).catch(() => {});
   });
 }
-if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, openSession, addMsg };
+if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, onFrame, openSession, addMsg };

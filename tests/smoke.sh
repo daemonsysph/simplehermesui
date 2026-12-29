@@ -12,8 +12,11 @@ code() { curl -sS -m 5 -o /tmp/smoke_body -w '%{http_code}' "$@"; }
 check "GET / is 200" 200 "$(code "$BASE/")"
 grep -q "app.js" /tmp/smoke_body && { echo "PASS index references app.js"; pass=$((pass+1)); } || { echo "FAIL index missing app.js"; fail=$((fail+1)); }
 check "GET /app.js is 200" 200 "$(code "$BASE/app.js")"
+grep -q 'retryFailed' /tmp/smoke_body && grep -q 'addRetryError' /tmp/smoke_body && { echo "PASS app.js ships failed-send retry"; pass=$((pass+1)); } || { echo "FAIL app.js missing retry"; fail=$((fail+1)); }
 check "GET /lib.js is 200" 200 "$(code "$BASE/lib.js")"
+grep -q 'inputAfterRetry' /tmp/smoke_body && { echo "PASS lib.js ships retry draft helpers"; pass=$((pass+1)); } || { echo "FAIL lib.js missing retry helpers"; fail=$((fail+1)); }
 check "GET /style.css is 200" 200 "$(code "$BASE/style.css")"
+grep -q '.msg.user.failed' /tmp/smoke_body && { echo "PASS style.css ships failed-message state"; pass=$((pass+1)); } || { echo "FAIL style.css missing failed state"; fail=$((fail+1)); }
 check "SPA fallback /chat is 200" 200 "$(code "$BASE/chat")"
 check "missing asset is 404" 404 "$(code "$BASE/nope.js")"
 check "proxied /api/status is 200" 200 "$(code "$BASE/api/status")"

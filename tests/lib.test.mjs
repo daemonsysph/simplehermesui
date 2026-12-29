@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { esc, md, fmtDur } from '../www/lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend } from '../www/lib.js';
 
 test('esc escapes html metacharacters', () => {
   assert.equal(esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
@@ -72,4 +72,17 @@ test('fmtDur formats seconds and minutes', () => {
   assert.equal(fmtDur(4000), '4s');
   assert.equal(fmtDur(65000), '1m 5s');
   assert.equal(fmtDur(-100), '0s');
+});
+
+test('retry clears the restored composer text only when unchanged', () => {
+  assert.equal(inputAfterRetry('hello', 'hello'), '');
+  assert.equal(inputAfterRetry('new draft', 'hello'), 'new draft');
+  assert.equal(inputAfterRetry('', 'hello'), '');
+  assert.equal(inputAfterRetry('hello there', 'hello'), 'hello there');
+});
+
+test('a successful send clears the draft only if it still holds the sent text', () => {
+  assert.equal(draftAfterSend('hello', 'hello'), '');
+  assert.equal(draftAfterSend('', 'hello'), '');
+  assert.equal(draftAfterSend('new draft', 'hello'), 'new draft');
 });
