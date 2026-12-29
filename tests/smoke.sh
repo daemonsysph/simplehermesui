@@ -48,5 +48,13 @@ code "$BASE/app.js" >/dev/null
 if grep -qF 'acceptSlash' /tmp/smoke_body && grep -qF 'slash-hint' /tmp/smoke_body && grep -qF 'aria-activedescendant' /tmp/smoke_body; then echo "PASS app.js wires slash palette keyboard + hint"; pass=$((pass+1)); else echo "FAIL app.js missing slash palette wiring"; fail=$((fail+1)); fi
 check "GET /lib.js exports slash palette helpers" 5 "$(code "$BASE/lib.js" >/dev/null; grep -cE 'export (const SLASH_CMDS|function (slashQuery|slashMatches|slashKey|helpText))' /tmp/smoke_body)"
 check "GET /style.css serves active slash row + hint styles" 2 "$(code "$BASE/style.css" >/dev/null; grep -cE '\.(slash-row\.active|slash-hint)\{' /tmp/smoke_body; true)"
+# keyboard / safe-area / focus polish
+code "$BASE/style.css" >/dev/null
+if grep -qF 'var(--vvh,100dvh)' /tmp/smoke_body && grep -qF '.kb-open .composer' /tmp/smoke_body && [ "$(grep -cF 'env(safe-area-inset-left)' /tmp/smoke_body)" -ge 5 ] && [ "$(grep -cF 'safe-area-inset-right' /tmp/smoke_body)" -ge 5 ]; then echo "PASS style.css uses --vvh, kb-open, and horizontal safe-area insets"; pass=$((pass+1)); else echo "FAIL style.css missing viewport/safe-area rules"; fail=$((fail+1)); fi
+grep -qF '.prompt-card:focus' <(curl -sS -m 5 "$css") && grep -qF 'button:focus-visible' <(curl -sS -m 5 "$css") && { echo "PASS style.css has visible focus rings"; pass=$((pass+1)); } || { echo "FAIL missing focus-ring styles"; fail=$((fail+1)); }
+code "$BASE/app.js" >/dev/null
+if grep -qF 'visualViewport' /tmp/smoke_body && grep -qF 'syncViewport' /tmp/smoke_body && grep -qF 'setProperty(' /tmp/smoke_body; then echo "PASS app.js syncs --vvh from visualViewport"; pass=$((pass+1)); else echo "FAIL app.js missing visualViewport sync"; fail=$((fail+1)); fi
+if grep -qF 'focusCardEl' /tmp/smoke_body && grep -qF 'shouldFocusCard' /tmp/smoke_body && grep -qF "refs.drawer.addEventListener('keydown'" /tmp/smoke_body; then echo "PASS app.js focuses prompt cards and closes drawer on Escape"; pass=$((pass+1)); else echo "FAIL app.js missing card focus / drawer Escape"; fail=$((fail+1)); fi
+check "GET /lib.js exports viewport + focus helpers" 2 "$(code "$BASE/lib.js" >/dev/null; grep -cE 'export function (viewportMetrics|shouldFocusCard)' /tmp/smoke_body)"
 echo "--- $pass passed, $fail failed"
 exit $([ "$fail" -eq 0 ] && echo 0 || echo 1)

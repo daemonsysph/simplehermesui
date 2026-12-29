@@ -237,6 +237,28 @@ export function promptSettledId(type, payload){
   return '';
 }
 
+/* ---------- keyboard / viewport / focus helpers ---------- */
+
+// Layout height for the visual viewport (so an on-screen keyboard shrinks the
+// app instead of covering the composer) and whether a keyboard is likely open.
+export function viewportMetrics(vv, win){
+  const v = vv || {};
+  const w = win || {};
+  const height = Math.round(v.height || w.innerHeight || 0);
+  const base = Math.round(w.innerHeight || height);
+  const kb = height > 0 && base - height > 120;
+  return { height, kb };
+}
+
+// A newly arrived prompt card takes focus unless the user is mid-draft in the
+// composer — never yank focus away from text they are typing.
+export function shouldFocusCard(activeEl, draft){
+  const id = (activeEl && activeEl.id) || '';
+  const tag = String((activeEl && activeEl.tagName) || '').toUpperCase();
+  if (id === 'input' || tag === 'TEXTAREA') return !String(draft ?? '').trim();
+  return true;
+}
+
 /* ---------- empty state & connection copy ---------- */
 
 // Starter prompts on a brand-new, empty chat. Clicking one fills the composer

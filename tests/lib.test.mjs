@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText } from '../www/lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard } from '../www/lib.js';
 
 test('esc escapes html metacharacters', () => {
   assert.equal(esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
@@ -233,4 +233,23 @@ test('helpText lists every slash command plus the send-to-Hermes note', () => {
   assert.ok(t.split('\n').length >= SLASH_CMDS.length + 2);
   assert.match(t, /sent to Hermes/);
   assert.ok(helpText([{ cmd: '/x', desc: 'do x' }]).includes('/x — do x'));
+});
+
+test('viewportMetrics reports the visual viewport height and keyboard state', () => {
+  assert.deepEqual(viewportMetrics({ height: 844.4 }, { innerHeight: 844 }), { height: 844, kb: false });
+  assert.deepEqual(viewportMetrics({ height: 520 }, { innerHeight: 844 }), { height: 520, kb: true });
+  // small chrome-only differences are not a keyboard
+  assert.deepEqual(viewportMetrics({ height: 800 }, { innerHeight: 844 }), { height: 800, kb: false });
+  // falls back to innerHeight when visualViewport is missing
+  assert.deepEqual(viewportMetrics(null, { innerHeight: 600 }), { height: 600, kb: false });
+});
+
+test('shouldFocusCard focuses new cards unless the user is typing a draft', () => {
+  const input = { id: 'input', tagName: 'TEXTAREA' };
+  assert.equal(shouldFocusCard(input, ''), true);
+  assert.equal(shouldFocusCard(input, '   '), true);
+  assert.equal(shouldFocusCard(input, 'half a thought'), false);
+  assert.equal(shouldFocusCard({ id: 'btn-send', tagName: 'BUTTON' }, 'draft'), true);
+  assert.equal(shouldFocusCard(null, 'draft'), true);
+  assert.equal(shouldFocusCard({ id: 'other', tagName: 'TEXTAREA' }, ''), true);
 });

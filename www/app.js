@@ -1,4 +1,4 @@
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText } from './lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard } from './lib.js';
 const app = document.getElementById('app');
 let refs = {};
 
@@ -53,6 +53,7 @@ async function isAuthed(){
 }
 
 async function boot(){
+  bindViewport();
   let authed;
   try { authed = await isAuthed(); }
   catch (e) { renderLogin('Gateway unreachable'); return; }
@@ -86,7 +87,7 @@ function renderChat(){
       <button class="btn primary send" id="btn-send">Send</button>
     </div></footer>
     <div class="scrim" id="scrim"></div>
-    <aside class="drawer" id="drawer">
+    <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Sessions">
       <div class="drawer-head"><div class="brand small">Hermes</div><button class="iconbtn" id="btn-close-drawer" aria-label="Close">✕</button></div>
       <button class="btn primary block" id="btn-new2">＋ New chat</button>
       <div class="sess-list" id="sess-list"></div>
@@ -113,6 +114,7 @@ function renderChat(){
   document.getElementById('btn-menu').onclick = openDrawer;
   document.getElementById('btn-close-drawer').onclick = closeDrawer;
   refs.scrim.onclick = closeDrawer;
+  refs.drawer.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeDrawer(); } });
   document.getElementById('btn-new').onclick = newSession;
   document.getElementById('btn-new2').onclick = () => { closeDrawer(); newSession(); };
   document.getElementById('btn-logout').onclick = async () => { try { await fetch('/auth/logout', { method:'POST', credentials:'include' }); } catch(e){} location.reload(); };
@@ -134,6 +136,7 @@ function renderChat(){
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (state.working) stopTurn(); else send(); }
   });
   updateHeader(); setWs(state.wsState);
+  bindViewport();
   removeEmpty();
   if (!state.msgs.length) renderEmptyState();
   updateSendBtn();
@@ -173,9 +176,55 @@ function renderEmptyState(){
   refs.col.appendChild(el);
   state.emptyEl = el;
 }
-function openDrawer(){ refs.drawer.classList.add('open'); refs.scrim.classList.add('show'); }
-function closeDrawer(){ refs.drawer.classList.remove('open'); refs.scrim.classList.remove('show'); }
-function autosize(){ const t = refs.input; if (!t) return; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; }
+let drawerReturnFocus = null;
+function openDrawer(){
+  drawerReturnFocus = document.activeElement;
+  refs.drawer.classList.add('open'); refs.scrim.classList.add('show');
+  const close = document.getElementById('btn-close-drawer');
+  if (close) close.focus();
+}
+function closeDrawer(){
+  if (!refs.drawer.classList.contains('open')) return;
+  refs.drawer.classList.remove('open'); refs.scrim.classList.remove('show');
+  const back = drawerReturnFocus || document.getElementById('btn-menu');
+  drawerReturnFocus = null;
+  if (back && back.focus && document.contains(back)) back.focus();
+}
+
+/* ---------- keyboard / visual viewport ---------- */
+let viewportBound = false;
+function syncViewport(){
+  if (typeof window === 'undefined' || !window.visualViewport) return null;
+  const m = viewportMetrics(window.visualViewport, window);
+  if (m.height > 0) document.documentElement.style.setProperty('--vvh', m.height + 'px');
+  document.documentElement.classList.toggle('kb-open', m.kb);
+  return m;
+}
+function bindViewport(){
+  if (viewportBound || typeof window === 'undefined' || !window.visualViewport) return;
+  viewportBound = true;
+  const onChange = () => {
+    const wasNear = isNearBottom();
+    const prev = state.vvh || 0;
+    const m = syncViewport();
+    if (!m || !m.height) return;
+    // On-screen keyboard opened: keep the composer and latest message in view.
+    if (wasNear && prev && m.height < prev - 60) scrollBottom(true);
+    state.vvh = m.height;
+  };
+  window.visualViewport.addEventListener('resize', onChange);
+  window.visualViewport.addEventListener('scroll', onChange);
+  window.addEventListener('resize', onChange);
+  const m = syncViewport();
+  if (m) state.vvh = m.height;
+}
+function isNearBottom(){ const tr = refs.transcript; return !tr || tr.scrollHeight - tr.scrollTop - tr.clientHeight < 180; }
+function autosize(){
+  const t = refs.input; if (!t) return;
+  t.style.height = 'auto';
+  const vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 0;
+  t.style.height = Math.min(t.scrollHeight, Math.max(120, vh * 0.4)) + 'px';
+}
 function hideSlash(){
   state.slashItems = []; state.slashActive = -1;
   if (refs.slashPop) {
@@ -238,8 +287,7 @@ function renderSlash(){
 }
 function scrollBottom(force){
   const tr = refs.transcript; if (!tr) return;
-  const near = tr.scrollHeight - tr.scrollTop - tr.clientHeight < 180;
-  if (force || near) tr.scrollTop = tr.scrollHeight;
+  if (force || isNearBottom()) tr.scrollTop = tr.scrollHeight;
 }
 function updateHeader(){
   if (!refs.title) return;
@@ -441,17 +489,27 @@ function settlePrompt(id, label){
   clearPending(id);
   const card = pendingCard(id);
   if (!card || card.classList.contains('settled')) return;
+  const hadFocus = card.contains(document.activeElement);
   card.classList.add('answered', 'settled');
   card.querySelectorAll('button, input, textarea').forEach(el => { el.disabled = true; });
   card.querySelectorAll('.pc-btns').forEach(b => { b.innerHTML = `<span class="pc-ans">${esc(label || 'Resolved elsewhere')}</span>`; });
+  if (hadFocus) focusCardEl(card);
+}
+// Put keyboard focus on a prompt card (announces it, keeps focus visible and
+// never stranded on a newly disabled button). tabindex -1: not in tab order.
+function focusCardEl(card){
+  if (!card) return;
+  card.tabIndex = -1;
+  try { card.focus({ preventScroll: true }); } catch (e) { card.focus(); }
 }
 function showPromptCard(req){
   if (!req || !req.id) return;
   if (pendingCard(req.id)) return;
   if (!addPending(req)) return;
   removeEmpty();
-  if (req.method === 'approval') renderApprovalCard(req);
-  else renderClarifyCard(req);
+  const card = req.method === 'approval' ? renderApprovalCard(req) : renderClarifyCard(req);
+  const draft = refs.input ? refs.input.value : '';
+  if (card && shouldFocusCard(document.activeElement, draft)) focusCardEl(card);
 }
 
 function paintApprovalButtons(req, btns, card){
@@ -486,6 +544,7 @@ function renderApprovalCard(req){
   paintApprovalButtons(req, card.querySelector('.pc-btns'), card);
   refs.col.appendChild(card);
   scrollBottom(true);
+  return card;
 }
 
 function renderClarifyCard(req){
@@ -572,6 +631,7 @@ function renderClarifyCard(req){
   });
   refs.col.appendChild(card);
   scrollBottom(true);
+  return card;
 }
 
 function renderCanonicalPrompt(pr){
@@ -972,4 +1032,4 @@ if (typeof document !== 'undefined') {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code.textContent).then(done).catch(() => {});
   });
 }
-if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, onFrame, openSession, addMsg, setWs, resetView };
+if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, onFrame, openSession, addMsg, setWs, resetView, syncViewport, openDrawer, closeDrawer };
