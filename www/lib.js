@@ -236,3 +236,29 @@ export function promptSettledId(type, payload){
   if (type === 'approval.cancelled' || type === 'approval.received') return String(p.request_id || p.prompt_id || p.id || '');
   return '';
 }
+
+/* ---------- empty state & connection copy ---------- */
+
+// Starter prompts on a brand-new, empty chat. Clicking one fills the composer
+// (never auto-sends) so the user can edit or discard it like any other draft.
+export const EMPTY_STARTERS = [
+  'What can you do?',
+  'Summarize what is in my notes',
+  'Help me debug a failing command',
+];
+
+// Header label + connection notice for each websocket state. The notice is
+// empty while connecting/connected so boot never flashes a warning; it tells
+// the user their draft is safe once the connection actually drops.
+export function connView(wsState, err){
+  const map = {
+    idle: ['warn', 'Not connected', ''],
+    connecting: ['warn', 'Connecting…', ''],
+    open: ['ok', 'Connected', ''],
+    reconnecting: ['warn', 'Reconnecting…', 'Connection lost — retrying… Your draft is kept.'],
+    offline: ['bad', 'Offline', 'Offline — cannot reach Hermes. Retrying… Your draft is kept.'],
+  };
+  const [cls, label, notice] = map[wsState] || map.idle;
+  const full = (wsState === 'reconnecting' && err) ? label + ' (' + String(err).slice(0, 70) + ')' : label;
+  return { cls, label: full, notice };
+}

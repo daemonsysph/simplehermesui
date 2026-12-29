@@ -38,5 +38,10 @@ css="$BASE/style.css"
 grep -qF -- '--muted:#57606a' <(curl -sS -m 5 "$css") && { echo "PASS style.css light --muted meets contrast"; pass=$((pass+1)); } || { echo "FAIL light --muted token"; fail=$((fail+1)); }
 grep -qF -- '--on-accent:' <(curl -sS -m 5 "$css") && grep -qF '.btn.primary{ background:var(--accent); border-color:var(--accent); color:var(--on-accent); }' <(curl -sS -m 5 "$css") && { echo "PASS style.css primary button uses --on-accent"; pass=$((pass+1)); } || { echo "FAIL --on-accent usage"; fail=$((fail+1)); }
 grep -qE '\.prompt-card\.(answered|settled)\{[^}]*opacity' <(curl -sS -m 5 "$css") && { echo "FAIL prompt cards still use opacity dimming"; fail=$((fail+1)); } || { echo "PASS prompt cards avoid opacity dimming"; pass=$((pass+1)); }
+# empty state + offline copy
+code "$BASE/app.js" >/dev/null
+if grep -qF 'empty-state' /tmp/smoke_body && grep -qF 'id="conn"' /tmp/smoke_body && grep -qF 'renderEmptyState' /tmp/smoke_body; then echo "PASS app.js renders empty-state + connection notice"; pass=$((pass+1)); else echo "FAIL app.js missing empty-state/conn"; fail=$((fail+1)); fi
+check "GET /lib.js exports empty starters + conn copy" 2 "$(code "$BASE/lib.js" >/dev/null; grep -cE 'export (const EMPTY_STARTERS|function connView)' /tmp/smoke_body)"
+check "GET /style.css serves empty-state + conn styles" 2 "$(code "$BASE/style.css" >/dev/null; grep -cE '^\.(empty|conn)\{' /tmp/smoke_body)"
 echo "--- $pass passed, $fail failed"
 exit $([ "$fail" -eq 0 ] && echo 0 || echo 1)

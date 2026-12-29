@@ -1,4 +1,4 @@
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId } from './lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView } from './lib.js';
 const app = document.getElementById('app');
 let refs = {};
 
@@ -8,7 +8,7 @@ const state = {
   statusLine: '', thinking: '', tools: [], pending: [],
   model: '', tokens: null, seq: 0, rpcs: new Map(),
   curMsg: null, workEl: null, reconnectDelay: 1000,
-  failedPrompt: null,
+  failedPrompt: null, emptyEl: null,
 };
 
 const CMDS = [
@@ -83,6 +83,7 @@ function renderChat(){
       </div>
       <button class="iconbtn" id="btn-new" aria-label="New chat">+</button>
     </header>
+    <div class="conn" id="conn" role="status" aria-live="polite" hidden><span id="conn-text"></span><button type="button" class="conn-retry" id="conn-retry">Retry now</button></div>
     <section class="transcript" id="transcript"><div class="col" id="col"></div></section>
     <div class="banner" id="banner"></div>
     <footer class="composer"><div class="comp-wrap">
@@ -104,6 +105,8 @@ function renderChat(){
     input: document.getElementById('input'),
     btnSend: document.getElementById('btn-send'),
     banner: document.getElementById('banner'),
+    conn: document.getElementById('conn'),
+    connText: document.getElementById('conn-text'),
     slashPop: document.getElementById('slash-pop'),
     drawer: document.getElementById('drawer'),
     scrim: document.getElementById('scrim'),
@@ -120,12 +123,50 @@ function renderChat(){
   document.getElementById('btn-new2').onclick = () => { closeDrawer(); newSession(); };
   document.getElementById('btn-logout').onclick = async () => { try { await fetch('/auth/logout', { method:'POST', credentials:'include' }); } catch(e){} location.reload(); };
   refs.btnSend.onclick = () => { if (state.working) stopTurn(); else send(); };
+  const connRetry = document.getElementById('conn-retry');
+  if (connRetry) connRetry.onclick = () => { if (state.ready) return; state.reconnectDelay = 1000; connect(); };
   refs.banner.onclick = () => { const el = refs.col && refs.col.querySelector('.prompt-card:not(.answered):not(.settled)'); if (el && el.scrollIntoView) el.scrollIntoView({ block:'center', behavior:'smooth' }); else scrollBottom(true); };
   refs.input.addEventListener('input', () => { autosize(); renderSlash(); saveDraft(refs.input.value); });
   refs.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (state.working) stopTurn(); else send(); } });
-  updateHeader(); updateSendBtn(); setWs(state.wsState);
+  updateHeader(); setWs(state.wsState);
+  removeEmpty();
+  if (!state.msgs.length) renderEmptyState();
+  updateSendBtn();
   autosize();
   if (refs.input && !refs.input.value) { const d = loadDraft(); if (d) { refs.input.value = d; autosize(); } }
+}
+/* ---------- empty state ---------- */
+function removeEmpty(){
+  if (state.emptyEl) { state.emptyEl.remove(); state.emptyEl = null; }
+  const stale = refs.col && refs.col.querySelector('#empty-state');
+  if (stale) stale.remove();
+}
+function renderEmptyState(){
+  if (!refs.col || state.emptyEl) return;
+  if (state.msgs.length || refs.col.querySelector('.msg, .work, .prompt-card')) return;
+  const el = document.createElement('div');
+  el.className = 'empty';
+  el.id = 'empty-state';
+  el.innerHTML = `<div class="empty-brand">Hermes</div>` +
+    `<div class="empty-title">What can I help with?</div>` +
+    `<div class="empty-sub">Ask anything, or start from one of these:</div>` +
+    `<div class="empty-chips"></div>`;
+  const chips = el.querySelector('.empty-chips');
+  EMPTY_STARTERS.forEach(text => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'empty-chip'; b.textContent = text;
+    b.onclick = () => {
+      if (!refs.input) return;
+      refs.input.value = text;
+      saveDraft(text);
+      autosize();
+      refs.input.focus();
+      renderSlash();
+    };
+    chips.appendChild(b);
+  });
+  refs.col.appendChild(el);
+  state.emptyEl = el;
 }
 function openDrawer(){ refs.drawer.classList.add('open'); refs.scrim.classList.add('show'); }
 function closeDrawer(){ refs.drawer.classList.remove('open'); refs.scrim.classList.remove('show'); }
@@ -161,6 +202,11 @@ function updateSendBtn(){
   refs.btnSend.textContent = state.working ? 'Stop' : 'Send';
   refs.btnSend.classList.toggle('danger', state.working);
   refs.btnSend.classList.toggle('primary', !state.working);
+  // Offline: keep the button clickable so a tap re-focuses the draft and
+  // surfaces the connection notice, but mark it aria-disabled and quiet.
+  const offline = !state.working && !state.ready;
+  if (offline) refs.btnSend.setAttribute('aria-disabled', 'true');
+  else refs.btnSend.removeAttribute('aria-disabled');
 }
 let lastDiag = '';
 function diagOnce(err){
@@ -170,18 +216,22 @@ function diagOnce(err){
 }
 function setWs(wsState){
   state.wsState = wsState;
+  const view = connView(wsState, state.connectErr);
+  if (refs.conn) {
+    const showNotice = !!view.notice;
+    refs.conn.hidden = !showNotice;
+    if (refs.connText) refs.connText.textContent = view.notice;
+  }
+  updateSendBtn();
   if (!refs.wsDot) return;
-  const map = { idle:['warn','Not connected'], connecting:['warn','Connecting…'], open:['ok','Connected'], reconnecting:['warn','Reconnecting…'], offline:['bad','Offline'] };
-  const [cls, label] = map[wsState] || map.idle;
-  refs.wsDot.className = 'dot ' + cls;
-  let text = label;
-  if (wsState === 'reconnecting' && state.connectErr) text = label + ' (' + state.connectErr.slice(0, 70) + ')';
-  refs.wsLabel.textContent = text;
+  refs.wsDot.className = 'dot ' + view.cls;
+  refs.wsLabel.textContent = view.label;
 }
 
 /* ---------- messages ---------- */
 function addMsg(role, text, opts){
   opts = opts || {};
+  removeEmpty();
   const wrap = document.createElement('div');
   wrap.className = 'msg ' + role;
   const who = role === 'user' ? 'You' : role === 'assistant' ? 'Hermes' : role === 'error' ? 'Error' : 'System';
@@ -201,6 +251,7 @@ function renderMsgBody(msg){
 
 /* ---------- work block / tools ---------- */
 function ensureWorkBlock(){
+  removeEmpty();
   if (state.workEl && state.workEl.isConnected && !state.workEl.classList.contains('done')) return state.workEl;
   const el = document.createElement('div');
   el.className = 'work live';
@@ -346,6 +397,7 @@ function showPromptCard(req){
   if (!req || !req.id) return;
   if (pendingCard(req.id)) return;
   if (!addPending(req)) return;
+  removeEmpty();
   if (req.method === 'approval') renderApprovalCard(req);
   else renderClarifyCard(req);
 }
@@ -676,7 +728,7 @@ async function loadSessions(){
 }
 function renderSessions(){
   if (!refs.sessList) return;
-  if (!state.sessions.length) { refs.sessList.innerHTML = `<div class="sub" style="padding:8px 10px">No sessions yet.</div>`; return; }
+  if (!state.sessions.length) { refs.sessList.innerHTML = `<div class="sub" style="padding:8px 10px">No saved sessions yet. Start a chat and it will show up here.</div>`; return; }
   refs.sessList.innerHTML = state.sessions.map(s => {
     const sid = s.session_id || s.id || '';
     const sel = state.active && state.active.id === sid ? ' sel' : '';
@@ -701,9 +753,10 @@ async function newSession(){
 function resetView(){
   state.msgs = []; state.curMsg = null; state.workEl = null; state.tools = [];
   state.pending = []; state.statusLine = ''; state.thinking = '';
-  state.working = false; state.turnStarted = 0;
+  state.working = false; state.turnStarted = 0; state.emptyEl = null;
   if (refs.col) refs.col.innerHTML = '';
   updateBanner(); updateSendBtn();
+  renderEmptyState();
 }
 
 async function openSession(id, silent){
@@ -742,7 +795,10 @@ async function openSession(id, silent){
 }
 
 async function send(){
-  if (!state.ready || !state.active) return;
+  if (!state.ready || !state.active) {
+    if (refs.input && refs.input.value.trim()) { refs.input.focus(); if (refs.conn) refs.conn.scrollIntoView({ block:'nearest' }); }
+    return;
+  }
   const ta = refs.input; const text = ta.value.trim();
   if (!text || state.working) return;
   ta.value = ''; autosize(); clearDraft(); refs.slashPop.classList.remove('show');
@@ -864,4 +920,4 @@ if (typeof document !== 'undefined') {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code.textContent).then(done).catch(() => {});
   });
 }
-if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, onFrame, openSession, addMsg };
+if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, onFrame, openSession, addMsg, setWs, resetView };

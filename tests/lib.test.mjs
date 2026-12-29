@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId } from '../www/lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView } from '../www/lib.js';
 
 test('esc escapes html metacharacters', () => {
   assert.equal(esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
@@ -165,4 +165,31 @@ test('promptSettledId resolves ids for settled, cancel, and old-wire events', ()
   assert.equal(promptSettledId('approval.cancelled', { request_id: 'r1' }), 'r1');
   assert.equal(promptSettledId('approval.received', { prompt_id: 'p4' }), 'p4');
   assert.equal(promptSettledId('message.delta', { prompt_id: 'p1' }), '');
+});
+test('connView gives header label and draft-safe notice per websocket state', () => {
+  const open = connView('open');
+  assert.deepEqual(open, { cls: 'ok', label: 'Connected', notice: '' });
+  // connecting must not flash an offline warning during boot
+  assert.equal(connView('connecting').notice, '');
+  assert.equal(connView('idle').notice, '');
+  const retry = connView('reconnecting', 'ws closed 1006');
+  assert.equal(retry.cls, 'warn');
+  assert.equal(retry.label, 'Reconnecting… (ws closed 1006)');
+  assert.match(retry.notice, /retrying/i);
+  assert.match(retry.notice, /draft is kept/i);
+  const long = connView('reconnecting', 'x'.repeat(120));
+  assert.equal(long.label.length, 'Reconnecting…'.length + 3 + 70);
+  const off = connView('offline', 'ignored');
+  assert.equal(off.cls, 'bad');
+  assert.equal(off.label, 'Offline');
+  assert.match(off.notice, /Offline/);
+  assert.equal(connView('bogus').label, 'Not connected');
+});
+test('EMPTY_STARTERS offers full, sendable starter prompts', () => {
+  assert.ok(Array.isArray(EMPTY_STARTERS));
+  assert.ok(EMPTY_STARTERS.length >= 2 && EMPTY_STARTERS.length <= 4);
+  for (const s of EMPTY_STARTERS) {
+    assert.equal(typeof s, 'string');
+    assert.ok(s.trim().length >= 8, 'starter should be a complete prompt');
+  }
 });
