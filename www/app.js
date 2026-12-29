@@ -1,4 +1,4 @@
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend } from './lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock } from './lib.js';
 const app = document.getElementById('app');
 let refs = {};
 
@@ -239,28 +239,72 @@ function finishWorkBlock(showDone){
 }
 function toolStart(p){
   ensureWorkBlock();
-  const name = p.tool_name || p.name || p.tool || p.label || 'tool';
-  let detail = p.command || p.preview || p.summary || p.description || '';
-  if (!detail && p.args) { try { detail = JSON.stringify(p.args).slice(0, 160); } catch (e) {} }
-  const id = p.call_id || p.id || p.tool_call_id || ('t' + state.tools.length);
-  const row = { id, name, detail: String(detail || ''), state: 'running' };
+  const name = toolNameOf(p);
+  const id = toolIdOf(p) || ('t' + state.tools.length);
   if (state.tools.some(t => t.id === id)) return;
+  const row = { id, name, detail: toolSummary(p), argsText: toolArgsText(p), resultText: '', diff: '', state: 'running', duration: 0 };
   state.tools.push(row);
   const toolsEl = state.workEl.querySelector('.work-tools');
   const div = document.createElement('div');
   div.className = 'toolrow'; div.dataset.id = id;
-  div.innerHTML = `<span class="tstate">●</span><span class="tname">${esc(name)}</span><span class="tdetail">${esc(row.detail)}</span>`;
+  div.innerHTML = `<button type="button" class="tool-head" aria-expanded="false">` +
+    `<span class="tstate">●</span><span class="tname">${esc(name)}</span>` +
+    `<span class="tdetail">${esc(row.detail)}</span><span class="tchev" aria-hidden="true">▸</span></button>` +
+    `<div class="tool-panel" hidden>` +
+    `<div class="tool-sec targs" hidden><div class="tool-sec-label">Arguments</div><pre class="tool-pre"></pre></div>` +
+    `<div class="tool-sec tres" hidden><div class="tool-sec-label">Result</div><pre class="tool-pre"></pre></div>` +
+    `<div class="tool-sec tdiff" hidden><div class="tool-sec-label">Diff</div><pre class="tool-pre"></pre></div>` +
+    `</div>`;
+  div.querySelector('.tool-head').addEventListener('click', () => {
+    const open = div.classList.toggle('open');
+    div.querySelector('.tool-panel').hidden = !open;
+    div.querySelector('.tool-head').setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
   toolsEl.appendChild(div);
+  paintToolPanel(row, div);
   updateWorkLabel(); scrollBottom(false);
 }
+function paintToolPanel(row, div){
+  if (!div) return;
+  const set = (sel, text) => {
+    const sec = div.querySelector(sel);
+    if (!sec) return;
+    sec.hidden = !text;
+    if (text) sec.querySelector('.tool-pre').textContent = text;
+  };
+  set('.targs', row.argsText);
+  set('.tres', row.resultText);
+  set('.tdiff', row.diff);
+  const head = div.querySelector('.tool-head');
+  if (head && row.detail) head.querySelector('.tdetail').textContent = row.detail;
+  if (head && !row.argsText && !row.resultText && !row.diff) head.classList.add('plain');
+}
 function toolDone(p){
-  const id = p.call_id || p.id || p.tool_call_id;
+  const id = toolIdOf(p);
   let row = id ? state.tools.find(t => t.id === id) : null;
   if (!row) row = state.tools.find(t => t.state === 'running') || state.tools[state.tools.length - 1];
+  if (!row) { toolStart(p); row = state.tools[state.tools.length - 1]; }
   if (row) {
     row.state = 'done';
+    if (typeof p.duration_s === 'number') row.duration = p.duration_s;
+    const args = toolArgsText(p); if (args) row.argsText = args;
+    const res = toolResultText(p); if (res) row.resultText = capBlock(res);
+    if (typeof p.inline_diff === 'string' && p.inline_diff) row.diff = capBlock(p.inline_diff);
+    if (!row.detail) row.detail = toolSummary(p);
     const el = state.workEl && state.workEl.querySelector(`.toolrow[data-id="${(window.CSS && CSS.escape) ? CSS.escape(row.id) : row.id}"]`);
-    if (el) { el.classList.add('ok'); el.querySelector('.tstate').textContent = '✓'; }
+    if (el) {
+      const failed = !!p.is_error;
+      el.classList.add(failed ? 'err' : 'ok');
+      el.querySelector('.tstate').textContent = failed ? '✗' : '✓';
+      const d = row.duration > 0 ? (row.duration >= 1 ? ' · ' + fmtDur(row.duration * 1000) : ' · ' + Math.round(row.duration * 1000) + 'ms') : '';
+      const head = el.querySelector('.tool-head');
+      if (head && d) {
+        let durEl = head.querySelector('.tdur');
+        if (!durEl) { durEl = document.createElement('span'); durEl.className = 'tdur'; head.insertBefore(durEl, head.querySelector('.tchev')); }
+        durEl.textContent = d;
+      }
+      paintToolPanel(row, el);
+    }
   }
   updateWorkLabel();
 }

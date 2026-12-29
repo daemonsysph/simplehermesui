@@ -98,3 +98,77 @@ export function inputAfterRetry(inputValue, failedText){
 export function draftAfterSend(storedDraft, sentText){
   return storedDraft === sentText ? '' : storedDraft;
 }
+
+/* ---------- tool rows (canonical tool.start / tool.complete payloads) ---------- */
+
+// Canonical wire id is tool_id; older/relay payloads use call_id or id.
+export function toolIdOf(p){
+  const id = p && (p.tool_id || p.call_id || p.tool_call_id || p.id);
+  return id == null ? '' : String(id);
+}
+export function toolNameOf(p){
+  const n = p && (p.name || p.tool_name || p.tool || p.label);
+  return n ? String(n) : 'tool';
+}
+function oneLine(s){ return String(s).replace(/\s+/g, ' ').trim(); }
+
+// One-line header summary: gateway preview first, else the most telling arg,
+// else compact JSON of the args.
+export function toolSummary(p){
+  if (!p) return '';
+  if (typeof p.preview === 'string' && p.preview.trim()) return oneLine(p.preview);
+  const args = (p.args && typeof p.args === 'object' && !Array.isArray(p.args)) ? p.args : null;
+  if (args) {
+    for (const k of ['command','cmd','path','file_path','query','url','pattern','description','prompt']) {
+      if (typeof args[k] === 'string' && args[k].trim()) return oneLine(args[k]);
+    }
+    if (Object.keys(args).length) { try { return oneLine(JSON.stringify(args)); } catch (e) {} }
+  }
+  if (typeof p.args_text === 'string' && p.args_text.trim()) return oneLine(p.args_text);
+  return oneLine(p.command || p.description || '');
+}
+
+// Arguments block: pretty-printed JSON (or the raw args_text when present).
+export function toolArgsText(p){
+  if (!p) return '';
+  if (p.args && typeof p.args === 'object') return prettyJson(p.args);
+  if (typeof p.args_text === 'string' && p.args_text.trim()) {
+    const s = p.args_text.trim();
+    try { const parsed = JSON.parse(s); if (parsed && typeof parsed === 'object') return prettyJson(parsed); } catch (e) {}
+    return s;
+  }
+  return '';
+}
+
+// Result block: parsed result (strings that are JSON get pretty-printed),
+// falling back to result_text / summary.
+export function toolResultText(p){
+  if (!p) return '';
+  let r = p.result;
+  if (r === undefined || r === null || r === '') r = p.result_text;
+  if (r === undefined || r === null || r === '') r = p.summary;
+  if (r === undefined || r === null) return '';
+  return prettyJson(r);
+}
+
+// Pretty-print JSON values, including strings that hold JSON objects/arrays.
+// Anything else is returned unchanged.
+export function prettyJson(v){
+  if (v == null) return '';
+  if (typeof v === 'string') {
+    const t = v.trim();
+    if (!t) return '';
+    if (t[0] === '{' || t[0] === '[') {
+      try { return JSON.stringify(JSON.parse(t), null, 2); } catch (e) { return v; }
+    }
+    return v;
+  }
+  try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); }
+}
+
+// Keep the DOM sane for huge outputs while saying what was cut.
+export function capBlock(text, max = 20000){
+  const s = String(text ?? '');
+  if (s.length <= max) return s;
+  return s.slice(0, max) + '\n… ' + (s.length - max) + ' more characters';
+}

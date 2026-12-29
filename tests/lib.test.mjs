@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { esc, md, fmtDur, inputAfterRetry, draftAfterSend } from '../www/lib.js';
+import { esc, md, fmtDur, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock } from '../www/lib.js';
 
 test('esc escapes html metacharacters', () => {
   assert.equal(esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
@@ -85,4 +85,39 @@ test('a successful send clears the draft only if it still holds the sent text', 
   assert.equal(draftAfterSend('hello', 'hello'), '');
   assert.equal(draftAfterSend('', 'hello'), '');
   assert.equal(draftAfterSend('new draft', 'hello'), 'new draft');
+});
+
+test('toolIdOf prefers canonical tool_id over legacy ids', () => {
+  assert.equal(toolIdOf({ tool_id: 'a', call_id: 'b', id: 'c' }), 'a');
+  assert.equal(toolIdOf({ call_id: 'b' }), 'b');
+  assert.equal(toolIdOf({}), '');
+  assert.equal(toolIdOf(null), '');
+});
+test('toolSummary picks preview, then telling arg, then compact args', () => {
+  assert.equal(toolNameOf({ name: 'terminal' }), 'terminal');
+  assert.equal(toolNameOf({}), 'tool');
+  assert.equal(toolSummary({ preview: 'ls -la\n/tmp' }), 'ls -la /tmp');
+  assert.equal(toolSummary({ args: { path: '/etc/hosts', limit: 5 } }), '/etc/hosts');
+  assert.equal(toolSummary({ args: { a: 1, b: 2 } }), '{"a":1,"b":2}');
+  assert.equal(toolSummary({ args_text: '{"x": 1}' }), '{"x": 1}');
+});
+test('prettyJson pretty-prints values and JSON strings, leaves plain text alone', () => {
+  assert.equal(prettyJson({ a: 1 }), '{\n  "a": 1\n}');
+  assert.equal(prettyJson('{"a":1,"b":[2,3]}'), '{\n  "a": 1,\n  "b": [\n    2,\n    3\n  ]\n}');
+  assert.equal(prettyJson('plain text'), 'plain text');
+  assert.equal(prettyJson('[not json'), '[not json');
+  assert.equal(prettyJson(null), '');
+});
+test('toolArgsText and toolResultText feed the expandable panel', () => {
+  assert.equal(toolArgsText({ args: { command: 'echo hi', timeout: 5 } }), '{\n  "command": "echo hi",\n  "timeout": 5\n}');
+  assert.equal(toolArgsText({ args_text: '{"k":1}' }), '{\n  "k": 1\n}');
+  assert.equal(toolArgsText({ args_text: 'raw args' }), 'raw args');
+  assert.equal(toolResultText({ result: '{"ok":true,"n":3}' }), '{\n  "ok": true,\n  "n": 3\n}');
+  assert.equal(toolResultText({ result: null, result_text: 'plain out' }), 'plain out');
+  assert.equal(toolResultText({ result: null, summary: 'done' }), 'done');
+  assert.equal(toolResultText({}), '');
+});
+test('capBlock truncates huge output and says how much was cut', () => {
+  assert.equal(capBlock('abc', 10), 'abc');
+  assert.equal(capBlock('abcdef', 3), 'abc\n… 3 more characters');
 });

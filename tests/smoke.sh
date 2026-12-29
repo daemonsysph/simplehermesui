@@ -27,5 +27,8 @@ grep -q '"authenticated":false' /tmp/smoke_body && { echo "PASS auth probe repor
 check "bogus password login is 401" 401 "$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"provider":"basic","username":"smoke","password":"wrong","next":""}' "$BASE/auth/password-login")"
 ws_code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$BASE/api/ws?ticket=bogus" || true)
 check "WS upgrade passes through to gateway (403 bogus ticket)" 403 "$ws_code"
+check "GET /app.js serves expandable tool panel" 1 "$(code "$BASE/app.js" >/dev/null; grep -c 'class="tool-panel"' /tmp/smoke_body)"
+check "GET /lib.js serves prettyJson tool helpers" 2 "$(code "$BASE/lib.js" >/dev/null; grep -cE 'export function (prettyJson|toolIdOf)' /tmp/smoke_body)"
+check "GET /style.css serves tool panel styles" 2 "$(code "$BASE/style.css" >/dev/null; grep -cF '.tool-panel' /tmp/smoke_body)"
 echo "--- $pass passed, $fail failed"
 exit $([ "$fail" -eq 0 ] && echo 0 || echo 1)
