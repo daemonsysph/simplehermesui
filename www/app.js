@@ -1,4 +1,4 @@
-import { esc, md, fmtDur, rpcErrorText, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard } from './lib.js';
+import { esc, md, fmtDur, rpcErrorText, sessionRowId, sessionMatchesId, visibleSessions, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard } from './lib.js';
 const app = document.getElementById('app');
 let refs = {};
 
@@ -834,9 +834,13 @@ async function onReady(){
   await loadSessions();
   let target = state.active && state.active.id;
   if (!target) target = localStorage.getItem('hermesui.last');
-  const sidOf = s => s.session_id || s.id;
-  if (target && state.sessions.some(s => sidOf(s) === target)) await openSession(target, true);
-  else if (state.sessions.length && !target) await openSession(sidOf(state.sessions[0]), true);
+  if (target) {
+    const row = state.sessions.find(s => sessionMatchesId(s, target));
+    const ok = await openSession(row ? sessionRowId(row) : target, true);
+    if (ok) return;
+    try { localStorage.removeItem('hermesui.last'); } catch (e) {}
+  }
+  if (state.sessions.length) await openSession(sessionRowId(state.sessions[0]), true);
   else await newSession();
 }
 
@@ -850,9 +854,10 @@ async function loadSessions(){
 function renderSessions(){
   if (!refs.sessList) return;
   if (!state.sessions.length) { refs.sessList.innerHTML = `<div class="sub" style="padding:8px 10px">No saved sessions yet. Start a chat and it will show up here.</div>`; return; }
-  refs.sessList.innerHTML = state.sessions.map(s => {
-    const sid = s.session_id || s.id || '';
-    const sel = state.active && state.active.id === sid ? ' sel' : '';
+  const rows = visibleSessions(state.sessions, state.active);
+  refs.sessList.innerHTML = rows.map(s => {
+    const sid = sessionRowId(s);
+    const sel = state.active && (sessionMatchesId(s, state.active.stored_id) || sessionMatchesId(s, state.active.id)) ? ' sel' : '';
     const title = s.title || 'Untitled';
     return `<div class="sess${sel}" data-id="${esc(sid)}"><div class="st">${esc(title)}</div><div class="sp">${esc(s.preview || '')}</div></div>`;
   }).join('');
@@ -863,10 +868,10 @@ async function newSession(){
   if (!state.ready) return;
   try {
     const r = await rpc('session.create', {});
-    state.active = { id: r.session_id, title: (r.info && r.info.title) || 'New chat' };
+    state.active = { id: r.session_id, stored_id: r.stored_session_id || r.session_id, title: (r.info && r.info.title) || 'New chat' };
     state.execGen = r.execution_generation || 0;
     if (r.info && r.info.model) state.model = r.info.model;
-    localStorage.setItem('hermesui.last', state.active.id);
+    localStorage.setItem('hermesui.last', state.active.stored_id || state.active.id);
     resetView(); updateHeader(); updateSendBtn();
     await loadSessions();
   } catch (e) { addMsg('error', 'Could not create session: ' + e.message); }
@@ -881,12 +886,12 @@ function resetView(){
 }
 
 async function openSession(id, silent){
-  if (!state.ready) return;
+  if (!state.ready) return false;
   try {
     const snap = await rpc('session.resume', { session_id: id });
     const info = snap.info || {};
     state.active = { id: snap.session_id || id, stored_id: snap.stored_session_id || id, title: info.title || info.name || 'Hermes' };
-    localStorage.setItem('hermesui.last', state.active.id);
+    localStorage.setItem('hermesui.last', state.active.stored_id || state.active.id);
     resetView();
     if (info.model) state.model = info.model;
     updateHeader();
@@ -912,7 +917,8 @@ async function openSession(id, silent){
     for (const pr of (snap.prompts || [])) renderCanonicalPrompt(pr);
     renderSessions();
     scrollBottom(true);
-  } catch (e) { addMsg('error', 'Could not open session: ' + e.message); }
+    return true;
+  } catch (e) { addMsg('error', 'Could not open session: ' + e.message); return false; }
 }
 
 async function send(){
@@ -963,6 +969,7 @@ async function promptSubmit(text, alreadyStarted, userMsg){
     const res = await rpc('prompt.submit', { session_id: state.active.id, text, submission_id: submissionId });
     if (res && res.execution_generation != null) state.execGen = res.execution_generation;
     if (userMsg) userMsg.el.classList.remove('failed');
+    loadSessions().catch(() => {});
     state.failedPrompt = null;
     // Composer was cleared when the prompt was taken; on retry also clear a
     // restored copy, but never text the user typed since.
@@ -1041,4 +1048,4 @@ if (typeof document !== 'undefined') {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code.textContent).then(done).catch(() => {});
   });
 }
-if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, onFrame, openSession, addMsg, setWs, resetView, syncViewport, openDrawer, closeDrawer };
+if (typeof window !== 'undefined') window.__ui = { renderChat, renderLogin, autosize, state, handleEvent, onFrame, openSession, addMsg, setWs, resetView, syncViewport, openDrawer, closeDrawer, renderSessions, loadSessions, newSession };

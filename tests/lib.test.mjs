@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { esc, md, fmtDur, rpcErrorText, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard, ensureKatex } from '../www/lib.js';
+import { esc, md, fmtDur, sessionRowId, sessionMatchesId, visibleSessions, rpcErrorText, inputAfterRetry, draftAfterSend, toolIdOf, toolNameOf, toolSummary, toolArgsText, toolResultText, prettyJson, capBlock, approvalChoiceLabel, approvalCardModel, clarifyQuestions, encodeClarifyAnswer, promptEventReq, promptSettledId, EMPTY_STARTERS, connView, SLASH_CMDS, slashQuery, slashMatches, slashKey, helpText, viewportMetrics, shouldFocusCard, ensureKatex } from '../www/lib.js';
 
 test('esc escapes html metacharacters', () => {
   assert.equal(esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
@@ -291,4 +291,29 @@ test('rpcErrorText keeps message and appends gateway detail/reason', () => {
   assert.equal(rpcErrorText({ message: 'invalid_params', data: 'no such session' }), 'invalid_params: no such session');
   assert.equal(rpcErrorText({ message: 'No session' }), 'No session');
   assert.equal(rpcErrorText(null), 'request failed');
+});
+
+test('sessionRowId prefers resolved_id then id then session_id (official Desktop order)', () => {
+  assert.equal(sessionRowId({ resolved_id: 'R', id: 'I', session_id: 'S' }), 'R');
+  assert.equal(sessionRowId({ id: 'I', session_id: 'S' }), 'I');
+  assert.equal(sessionRowId({ session_id: 'S' }), 'S');
+  assert.equal(sessionRowId(null), '');
+});
+
+test('sessionMatchesId matches any of the row ids', () => {
+  const row = { resolved_id: 'R', id: 'I', session_id: 'S' };
+  assert.ok(sessionMatchesId(row, 'S') && sessionMatchesId(row, 'I') && sessionMatchesId(row, 'R'));
+  assert.ok(!sessionMatchesId(row, 'X'));
+});
+
+test('visibleSessions hides abandoned empty shells but keeps the active chat', () => {
+  const rows = [
+    { session_id: 'a', message_count: 4 },
+    { session_id: 'b', message_count: 0 },
+    { session_id: 'c', message_count: 0 },
+    { session_id: 'd', message_count: 0, running: true },
+  ];
+  assert.deepEqual(visibleSessions(rows, { id: 'b' }).map(r => r.session_id), ['a', 'b', 'd']);
+  assert.deepEqual(visibleSessions(rows, null).map(r => r.session_id), ['a', 'd']);
+  assert.deepEqual(visibleSessions([{ session_id: 'x', message_count: 0 }], null).map(r => r.session_id), ['x']);
 });

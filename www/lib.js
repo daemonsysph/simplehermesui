@@ -422,3 +422,22 @@ export function rpcErrorText(error){
   if (detail && detail !== msg && !msg.includes(detail)) msg += ': ' + detail;
   return msg;
 }
+
+// Stored session rows carry several ids: resolved_id (lineage tip the gateway
+// resumes), id (root row) and session_id (segment). The official Desktop client
+// opens `resolved_id || id`; never session_id first.
+export function sessionRowId(row){
+  if (!row || typeof row !== 'object') return '';
+  return String(row.resolved_id || row.id || row.session_id || '');
+}
+export function sessionMatchesId(row, id){
+  if (!row || !id) return false;
+  return [row.resolved_id, row.id, row.session_id].some(x => x && String(x) === String(id));
+}
+// Drawer list: hide abandoned zero-message shells unless it is the current chat.
+export function visibleSessions(rows, active){
+  const list = Array.isArray(rows) ? rows : [];
+  const keepActive = r => active && (sessionMatchesId(r, active.stored_id) || sessionMatchesId(r, active.id));
+  const out = list.filter(r => (r.message_count || 0) > 0 || r.running || keepActive(r));
+  return out.length ? out : list;
+}
