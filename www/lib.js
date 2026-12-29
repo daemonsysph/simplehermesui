@@ -72,7 +72,13 @@ function formatInline(raw){
     const h = renderMath(tex, false); return h ? put(h) : all;
   });
   s = esc(s);
+  // links: http/https only (escaped url keeps &amp; valid in the attribute)
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+  // italic: *text* not preceded by word chars, _text_ only at word boundaries (keeps snake_case intact)
+  s = s.replace(/(^|[^*\w])\*(?!\s)([^*\n]+?)\*(?![*\w])/g, '$1<em>$2</em>');
+  s = s.replace(/(^|[\s(])_(?!\s)([^_\n]+?)_(?=$|[\s).,!?:;])/g, '$1<em>$2</em>');
   s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => holds[+i] ?? '');
   return s;
 }
@@ -99,6 +105,49 @@ export function md(t){
       flush();
       out += renderFence(lang, lines.slice(i + 1, j).join('\n'), !closed);
       i = closed ? j + 1 : j;
+      continue;
+    }
+    // heading # .. ######
+    const hm = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(lines[i]);
+    if (hm) {
+      flush();
+      const n = hm[1].length;
+      out += '<h' + n + '>' + formatInline(hm[2]) + '</h' + n + '>';
+      i++;
+      continue;
+    }
+    // horizontal rule
+    if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(lines[i])) {
+      flush(); out += '<hr>'; i++; continue;
+    }
+    // blockquote
+    if (/^ {0,3}>/.test(lines[i])) {
+      flush();
+      const q = [];
+      while (i < lines.length && /^ {0,3}>/.test(lines[i])) { q.push(lines[i].replace(/^ {0,3}> ?/, '')); i++; }
+      out += '<blockquote>' + formatInline(q.join('\n')) + '</blockquote>';
+      continue;
+    }
+    // lists (-, *, + or 1. / 1))
+    const lm = /^ {0,3}([-*+]|(\d+)[.)])[ \t]+(.*)$/.exec(lines[i]);
+    if (lm) {
+      flush();
+      const ordered = !!lm[2];
+      const tag = ordered ? 'ol' : 'ul';
+      const start = ordered ? parseInt(lm[2], 10) : 1;
+      const items = [];
+      while (i < lines.length) {
+        const m2 = /^ {0,3}([-*+]|(\d+)[.)])[ \t]+(.*)$/.exec(lines[i]);
+        if (!m2 || (!!m2[2]) !== ordered) break;
+        let text = m2[3];
+        i++;
+        while (i < lines.length && /^(?: {2,}|\t)/.test(lines[i]) && !/^ {0,3}([-*+]|\d+[.)])[ \t]+/.test(lines[i])) {
+          text += '\n' + lines[i].replace(/^(?: {2,}|\t)+/, '');
+          i++;
+        }
+        items.push('<li>' + formatInline(text) + '</li>');
+      }
+      out += '<' + tag + (ordered && start !== 1 ? ' start="' + start + '"' : '') + '>' + items.join('') + '</' + tag + '>';
       continue;
     }
     buf.push(lines[i]);

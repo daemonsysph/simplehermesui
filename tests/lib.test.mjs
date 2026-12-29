@@ -258,3 +258,28 @@ test('ensureKatex resolves null without a DOM and is idempotent', async () => {
   assert.equal(await ensureKatex(), null);
   assert.equal(await ensureKatex(), null);
 });
+
+test('md renders headings, hr, blockquote, lists', () => {
+  assert.equal(md('# Title'), '<h1>Title</h1>');
+  assert.equal(md('### Sub **bold**'), '<h3>Sub <strong>bold</strong></h3>');
+  assert.equal(md('---'), '<hr>');
+  assert.equal(md('> quoted line'), '<blockquote>quoted line</blockquote>');
+  assert.equal(md('- one\n- two'), '<ul><li>one</li><li>two</li></ul>');
+  assert.equal(md('1. a\n2. b'), '<ol><li>a</li><li>b</li></ol>');
+  assert.equal(md('3. c'), '<ol start="3"><li>c</li></ol>');
+  assert.equal(md('- one\n  continued'), '<ul><li>one\ncontinued</li></ul>');
+});
+
+test('md renders links safely and italics/strike', () => {
+  assert.equal(md('[docs](https://example.com/a?b=1&c=2)'),
+    '<a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">docs</a>');
+  assert.equal(md('[x](javascript:alert(1))'), '[x](javascript:alert(1))');
+  assert.equal(md('*it* and _also_ and ~~gone~~'), '<em>it</em> and <em>also</em> and <del>gone</del>');
+  assert.equal(md('snake_case_name and 2 * 3 * 4'), 'snake_case_name and 2 * 3 * 4');
+});
+
+test('md keeps markdown syntax literal inside code and math', () => {
+  assert.equal(md('`# not a heading`'), '<code># not a heading</code>');
+  assert.match(md('```md\n- item\n# head\n```'), /<code class="lang-md">- item\n# head<\/code>/);
+  assert.equal(md('# head with $x$'), '<h1>head with $x$</h1>');
+});
