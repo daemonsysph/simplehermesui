@@ -1,8 +1,28 @@
 export function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
+let katexLoading = null;
+export function ensureKatex(){
+  if (globalThis.katex) return Promise.resolve(globalThis.katex);
+  if (katexLoading) return katexLoading;
+  katexLoading = new Promise((resolve) => {
+    if (typeof document === 'undefined') { resolve(null); return; }
+    const css = document.createElement('link');
+    css.rel = 'stylesheet'; css.href = '/vendor/katex/katex.min.css';
+    document.head.appendChild(css);
+    const s = document.createElement('script');
+    s.src = '/vendor/katex/katex.min.js'; s.defer = true;
+    s.onload = () => {
+      resolve(globalThis.katex || null);
+      if (typeof globalThis.__onKatexReady === 'function') { try { globalThis.__onKatexReady(); } catch (e) {} }
+    };
+    s.onerror = () => resolve(null);
+    document.head.appendChild(s);
+  });
+  return katexLoading;
+}
 function renderMath(tex, display){
   const k = globalThis.katex;
-  if (!k || typeof k.renderToString !== 'function') return null;
+  if (!k || typeof k.renderToString !== 'function') { ensureKatex(); return null; }
   try { return k.renderToString(tex, { displayMode: !!display, throwOnError: false, strict: 'ignore' }); }
   catch (e) { return null; }
 }

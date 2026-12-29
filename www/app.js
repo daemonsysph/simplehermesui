@@ -344,6 +344,13 @@ function addMsg(role, text, opts){
   scrollBottom(false);
   return msg;
 }
+if (typeof globalThis !== 'undefined') {
+  globalThis.__onKatexReady = () => {
+    if (!state || !state.msgs) return;
+    for (const m of state.msgs) if (m.role === 'assistant') renderMsgBody(m);
+  };
+}
+
 function renderMsgBody(msg){
   msg.bodyEl.innerHTML = msg.role === 'assistant' ? md(msg.text) + (msg.streaming ? '<span class="caret"></span>' : '') : esc(msg.text);
   if (msg.streaming) scrollBottom(false);

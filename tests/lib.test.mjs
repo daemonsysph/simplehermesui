@@ -253,3 +253,8 @@ test('shouldFocusCard focuses new cards unless the user is typing a draft', () =
   assert.equal(shouldFocusCard(null, 'draft'), true);
   assert.equal(shouldFocusCard({ id: 'other', tagName: 'TEXTAREA' }, ''), true);
 });
+
+test('ensureKatex resolves null without a DOM and is idempotent', async () => {
+  assert.equal(await ensureKatex(), null);
+  assert.equal(await ensureKatex(), null);
+});
