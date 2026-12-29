@@ -145,13 +145,21 @@ function updateSendBtn(){
   refs.btnSend.classList.toggle('danger', state.working);
   refs.btnSend.classList.toggle('primary', !state.working);
 }
+let lastDiag = '';
+function diagOnce(err){
+  if (!err || err === lastDiag) return;
+  lastDiag = err;
+  if (refs.col) addMsg('system', 'Connection issue: ' + err);
+}
 function setWs(wsState){
   state.wsState = wsState;
   if (!refs.wsDot) return;
   const map = { idle:['warn','Not connected'], connecting:['warn','Connecting…'], open:['ok','Connected'], reconnecting:['warn','Reconnecting…'], offline:['bad','Offline'] };
   const [cls, label] = map[wsState] || map.idle;
   refs.wsDot.className = 'dot ' + cls;
-  refs.wsLabel.textContent = label;
+  let text = label;
+  if (wsState === 'reconnecting' && state.connectErr) text = label + ' (' + state.connectErr.slice(0, 70) + ')';
+  refs.wsLabel.textContent = text;
 }
 
 /* ---------- messages ---------- */
@@ -359,20 +367,18 @@ async function connect(){
   if (state.ws && (state.ws.readyState === 0 || state.ws.readyState === 1)) return;
   setWs('connecting');
   let ticket = null, authDead = false;
-  try {
-    const r = await fetch('/api/webapp/socket-ticket?socket=gateway', { method:'POST', credentials:'include' });
-    if (r.ok) ticket = (await r.json()).ticket;
-    else if (r.status === 401) authDead = true;
-  } catch (e) {}
-  if (!ticket && !authDead) {
-    try {
-      const r = await fetch('/api/auth/ws-ticket', { method:'POST', credentials:'include' });
-      if (r.ok) ticket = (await r.json()).ticket;
-      else if (r.status === 401) authDead = true;
-    } catch (e) {}
+  const errs = [];
+  const attempts = [
+    async () => { const r = await fetch('/api/webapp/socket-ticket?socket=gateway', { method:'POST', credentials:'include' }); if (r.ok) return (await r.json()).ticket; if (r.status === 401) authDead = true; errs.push('webapp-ticket:' + r.status); return null; },
+    async () => { const r = await fetch('/api/webapp/socket-ticket', { method:'POST', credentials:'include', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sockets:['gateway'] }) }); if (r.ok) { const j = await r.json(); return (j.tickets && j.tickets[0] && j.tickets[0].ticket) || j.ticket || null; } errs.push('webapp-batch:' + r.status); return null; },
+    async () => { const r = await fetch('/api/auth/ws-ticket', { method:'POST', credentials:'include' }); if (r.ok) return (await r.json()).ticket; errs.push('auth-ticket:' + r.status); return null; },
+  ];
+  for (const a of attempts) {
+    try { ticket = await a(); } catch (e) { errs.push('err:' + e.message); }
+    if (ticket || authDead) break;
   }
   if (authDead) { renderLogin('Session expired — sign in again'); return; }
-  if (!ticket) { setWs('reconnecting'); scheduleReconnect(); return; }
+  if (!ticket) { state.connectErr = errs.join(' '); diagOnce(state.connectErr); setWs('reconnecting'); scheduleReconnect(); return; }
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/api/ws?ticket=${encodeURIComponent(ticket)}`);
   state.ws = ws; state.ready = false;
@@ -380,6 +386,8 @@ async function connect(){
   ws.onerror = () => {};
   ws.onclose = async (e) => {
     state.ws = null; state.ready = false;
+    state.connectErr = 'ws closed ' + e.code + (e.reason ? ' ' + e.reason : '');
+    diagOnce(state.connectErr);
     if (e.code === 4401) {
       try { const me = await fetch('/api/auth/me', { credentials:'include' }); if (!me.ok) { renderLogin('Session expired — sign in again'); return; } } catch (err) {}
     }

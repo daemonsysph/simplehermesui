@@ -50,6 +50,10 @@ fn handle(mut client: TcpStream, upstream: String, www: String, wake: String, ho
     let path = target.split(|c| c == '?' || c == '#').next().unwrap_or("/").to_string();
     let extra = buf[head_end..].to_vec();
     let host = header_value(&head, "host");
+    if path.starts_with("/api/") || path.starts_with("/auth/") {
+        let cookie = header_value(&head, "cookie");
+        eprintln!("req {} {} host={} cookie={} origin={}", method, target, host, !cookie.is_empty(), header_value(&head, "origin"));
+    }
     if !is_hermes_host(&host, &hosts) {
         // Any other Host (e.g. the raw LAN IP or a wake-dashboard alias) keeps the
         // pre-existing port-80 destination: the wake dashboard on its own port.
