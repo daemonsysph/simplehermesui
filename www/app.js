@@ -66,9 +66,9 @@ function renderChat(){
         <div class="title" id="sess-title">Hermes</div>
         <div class="sub"><span class="dot warn" id="ws-dot"></span><span id="ws-label">Connecting…</span><span id="hdr-chip"></span></div>
       </div>
-      <button class="iconbtn" id="btn-new" aria-label="New chat">＋</button>
+      <button class="iconbtn" id="btn-new" aria-label="New chat">+</button>
     </header>
-    <main class="transcript" id="transcript"><div class="col" id="col"></div></main>
+    <section class="transcript" id="transcript"><div class="col" id="col"></div></section>
     <div class="banner" id="banner"></div>
     <footer class="composer"><div class="comp-wrap">
       <div class="slash-pop" id="slash-pop"></div>

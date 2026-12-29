@@ -34,7 +34,7 @@ input:focus,textarea:focus{ border-color:var(--accent); }
 .btn.danger{ border-color:var(--danger); color:var(--danger); }
 .btn.block{ width:100%; }
 .btn:disabled{ opacity:.55; }
-.iconbtn{ width:44px; height:44px; border:0; background:transparent; color:var(--text); font-size:20px; border-radius:10px; }
+.iconbtn{ width:44px; height:44px; border:0; background:transparent; color:var(--text); font-size:24px; line-height:1; border-radius:10px; }
 
 /* chat layout */
 .chat{ display:flex; flex-direction:column; height:100dvh; }

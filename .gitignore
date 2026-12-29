@@ -3,3 +3,6 @@
 node_modules/
 tests/tmp/
 *.swp
+
+qa/lighthouse-mobile.report.json
+qa/lighthouse-mobile.report.html
