@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Integration smoke test against a running simplehermesui instance.
+set -uo pipefail
+BASE="${1:-http://127.0.0.1}"
+fail=0
+pass=0
+check() { # name expected actual
+  if [ "$2" = "$3" ]; then echo "PASS $1 ($3)"; pass=$((pass+1)); else echo "FAIL $1: expected $2 got $3"; fail=$((fail+1)); fi
+}
+code() { curl -sS -m 5 -o /tmp/smoke_body -w '%{http_code}' "$@"; }
+
+check "GET / is 200" 200 "$(code "$BASE/")"
+grep -q "app.js" /tmp/smoke_body && { echo "PASS index references app.js"; pass=$((pass+1)); } || { echo "FAIL index missing app.js"; fail=$((fail+1)); }
+check "GET /app.js is 200" 200 "$(code "$BASE/app.js")"
+check "GET /lib.js is 200" 200 "$(code "$BASE/lib.js")"
+check "GET /style.css is 200" 200 "$(code "$BASE/style.css")"
+check "SPA fallback /chat is 200" 200 "$(code "$BASE/chat")"
+check "missing asset is 404" 404 "$(code "$BASE/nope.js")"
+check "proxied /api/status is 200" 200 "$(code "$BASE/api/status")"
+grep -q '"gateway_running"' /tmp/smoke_body && { echo "PASS status contains gateway_running"; pass=$((pass+1)); } || { echo "FAIL status body"; fail=$((fail+1)); }
+check "proxied /api/auth/me unauthenticated is 401" 401 "$(code "$BASE/api/auth/me")"
+check "bogus password login is 401" 401 "$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"provider":"basic","username":"smoke","password":"wrong","next":""}' "$BASE/auth/password-login")"
+ws_code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$BASE/api/ws?ticket=bogus" || true)
+check "WS upgrade passes through to gateway (403 bogus ticket)" 403 "$ws_code"
+echo "--- $pass passed, $fail failed"
+exit $([ "$fail" -eq 0 ] && echo 0 || echo 1)

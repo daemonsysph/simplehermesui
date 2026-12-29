@@ -1,0 +1,13 @@
+{
+  "name": "simplehermesui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Debloated Hermes UI for simpletons",
+  "scripts": {
+    "test": "node --test tests/lib.test.mjs",
+    "test:rust": "rustc --test -O src/main.rs -o /tmp/simplehermesui-tests && /tmp/simplehermesui-tests",
+    "test:smoke": "bash tests/smoke.sh",
+    "build": "bash build.sh"
+  }
+}

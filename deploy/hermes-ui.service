@@ -1,0 +1,12 @@
+[Unit]
+Description=simplehermesui - thin Hermes chat PWA + gateway reverse proxy
+After=network.target
+
+[Service]
+ExecStart=/root/simplehermesui/hermes-ui 0.0.0.0:9130 127.0.0.1:9119 /root/simplehermesui/www
+Restart=always
+RestartSec=2
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
