@@ -32,6 +32,11 @@ check "GET /lib.js serves prettyJson tool helpers" 2 "$(code "$BASE/lib.js" >/de
 check "GET /style.css serves tool panel styles" 2 "$(code "$BASE/style.css" >/dev/null; grep -cF '.tool-panel' /tmp/smoke_body)"
 check "GET /app.js handles clarify+approval request events" 1 "$(code "$BASE/app.js" >/dev/null; grep -cF 'approval.request' /tmp/smoke_body)"
 check "GET /lib.js serves prompt helper exports" 2 "$(code "$BASE/lib.js" >/dev/null; grep -cE 'export function (promptEventReq|encodeClarifyAnswer)' /tmp/smoke_body)"
-check "GET /style.css serves settled prompt styles" 1 "$(code "$BASE/style.css" >/dev/null; grep -cF '.prompt-card.settled' /tmp/smoke_body)"
+check "GET /style.css serves settled prompt styles" 2 "$(code "$BASE/style.css" >/dev/null; grep -cF '.prompt-card.settled' /tmp/smoke_body)"
+# light-theme contrast: no opacity dimming on prompt cards, darker light muted, accent-aware primary button ink
+css="$BASE/style.css"
+grep -qF -- '--muted:#57606a' <(curl -sS -m 5 "$css") && { echo "PASS style.css light --muted meets contrast"; pass=$((pass+1)); } || { echo "FAIL light --muted token"; fail=$((fail+1)); }
+grep -qF -- '--on-accent:' <(curl -sS -m 5 "$css") && grep -qF '.btn.primary{ background:var(--accent); border-color:var(--accent); color:var(--on-accent); }' <(curl -sS -m 5 "$css") && { echo "PASS style.css primary button uses --on-accent"; pass=$((pass+1)); } || { echo "FAIL --on-accent usage"; fail=$((fail+1)); }
+grep -qE '\.prompt-card\.(answered|settled)\{[^}]*opacity' <(curl -sS -m 5 "$css") && { echo "FAIL prompt cards still use opacity dimming"; fail=$((fail+1)); } || { echo "PASS prompt cards avoid opacity dimming"; pass=$((pass+1)); }
 echo "--- $pass passed, $fail failed"
 exit $([ "$fail" -eq 0 ] && echo 0 || echo 1)
